@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.4.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.2.0")]
 
 namespace LapDance
 {
@@ -650,7 +650,13 @@ namespace LapDance
             string hint = Ui.T("ЛКМ вдоль траектории выделяет участок. Зажми колёсико для сдвига. Веди мышь с ПКМ влево или вправо для поворота. Прокрутка меняет масштаб.",
                 "Left-drag along a line to select. Middle-drag to pan. Hold the right button and drag sideways to rotate. Scroll to zoom.");
             mapNote.Text = Ui.T("ЛКМ — участок · СКМ — сдвиг · ПКМ — поворот", "LMB selects · MMB pans · RMB rotates");
-            if (detailed)
+            if (detailed && map.Mode == TrackMode.Diagram && data.DetailedMap.Diagram != null)
+            {
+                mapNote.Text += Ui.T("  |  Повороты 1–15", "  |  Turns 1–15");
+                hint += "\n" + Ui.T("Схема привязана к дистанции круга. Геометрия поворотов условная.",
+                    "The diagram follows lap distance. Corner geometry is schematic.");
+            }
+            else if (detailed)
             {
                 mapNote.Text += "  |  PNOA 2023 · SCNE · CC BY 4.0";
                 hint += "\n" + Ui.T("Привязка кругов к снимку приблизительная.", "Lap alignment to the aerial image is approximate.");

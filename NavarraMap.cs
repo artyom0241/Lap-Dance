@@ -16,8 +16,9 @@ namespace LapDance
         internal readonly RectangleF Coverage;
         internal readonly Bitmap Photo;
         internal readonly TrackSurface Surface;
+        internal readonly TrackDiagram Diagram;
 
-        private NavarraMap(double length, RectangleF coverage, PointF[] axis, PointF[] normals, Bitmap photo, TrackSurface surface)
+        private NavarraMap(double length, RectangleF coverage, PointF[] axis, PointF[] normals, Bitmap photo, TrackSurface surface, TrackDiagram diagram)
         {
             this.length = length;
             Coverage = coverage;
@@ -25,6 +26,7 @@ namespace LapDance
             this.normals = normals;
             Photo = photo;
             Surface = surface;
+            Diagram = diagram;
         }
 
         internal static NavarraMap ForLap(Lap lap)
@@ -61,6 +63,7 @@ namespace LapDance
             using (Stream geometry = assembly.GetManifestResourceStream("LapDance.Navarra.Axis"))
             using (Stream aerial = assembly.GetManifestResourceStream("LapDance.Navarra.Photo"))
             using (Stream edges = assembly.GetManifestResourceStream("LapDance.Navarra.Surface"))
+            using (Stream diagram = assembly.GetManifestResourceStream("LapDance.Navarra.Diagram"))
             {
                 if (geometry == null || aerial == null) return null;
                 using (BinaryReader file = new BinaryReader(geometry))
@@ -78,8 +81,9 @@ namespace LapDance
                         normals[i] = new PointF(file.ReadSingle(), file.ReadSingle());
                     }
                     TrackSurface surface = edges == null ? null : TrackSurface.Read(edges, axis, normals);
+                    TrackDiagram layout = TrackDiagram.Read(diagram, count);
                     using (Bitmap image = new Bitmap(aerial))
-                        return new NavarraMap(length, coverage, axis, normals, new Bitmap(image), surface);
+                        return new NavarraMap(length, coverage, axis, normals, new Bitmap(image), surface, layout);
                 }
             }
         }
@@ -89,6 +93,19 @@ namespace LapDance
     {
         internal PointF[] Asphalt, Left, Right;
         internal KerbStrip[] Kerbs;
+
+        internal static TrackSurface Centered(PointF[] axis, PointF[] normals, float width)
+        {
+            int count = axis.Length;
+            TrackSurface surface = new TrackSurface { Left = new PointF[count], Right = new PointF[count], Kerbs = new KerbStrip[0] };
+            for (int i = 0; i < count; i++)
+            {
+                surface.Left[i] = Shift(axis[i], normals[i], width / 2);
+                surface.Right[i] = Shift(axis[i], normals[i], -width / 2);
+            }
+            surface.Asphalt = Ribbon(surface.Left, surface.Right, 0, count - 1);
+            return surface;
+        }
 
         internal PointF[] Section(double from, double to, double length)
         {

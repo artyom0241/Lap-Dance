@@ -232,6 +232,7 @@ namespace LapDance
         internal readonly double Length, Step;
         internal readonly PairPoint[] Points;
         internal readonly PointF[] Center, RouteA, RouteB;
+        internal readonly PointF[] DiagramA, DiagramB;
         internal readonly NavarraMap DetailedMap;
         internal readonly double PeakOffsetDistance, ClosureError;
 
@@ -268,7 +269,15 @@ namespace LapDance
             RouteB = new PointF[Points.Length];
             DetailedMap = NavarraMap.ForLap(a);
             if (DetailedMap == null) ClosureError = BuildMap();
-            else BuildDetailedMap();
+            else
+            {
+                if (DetailedMap.Diagram != null)
+                {
+                    DiagramA = new PointF[Points.Length];
+                    DiagramB = new PointF[Points.Length];
+                }
+                BuildDetailedMap();
+            }
         }
 
         private void BuildDetailedMap()
@@ -279,6 +288,13 @@ namespace LapDance
                 DetailedMap.At(Points[i].Distance, out Center[i], out left);
                 RouteA[i] = Shift(Center[i], left.X, left.Y, Points[i].A.Lateral);
                 RouteB[i] = Shift(Center[i], left.X, left.Y, Points[i].B.Lateral);
+                if (DiagramA != null)
+                {
+                    PointF diagramCenter;
+                    DetailedMap.Diagram.At((double)i / (Points.Length - 1), out diagramCenter, out left);
+                    DiagramA[i] = Shift(diagramCenter, left.X, left.Y, Points[i].A.Lateral);
+                    DiagramB[i] = Shift(diagramCenter, left.X, left.Y, Points[i].B.Lateral);
+                }
             }
         }
 

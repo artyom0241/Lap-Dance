@@ -192,6 +192,31 @@ namespace LapDance
         internal TrackMode Mode { get; private set; }
         internal double ZoomFactor { get { return zoom; } }
 
+        private TrackDiagram ActiveDiagram
+        {
+            get
+            {
+                Comparison data = session.Data;
+                return Mode == TrackMode.Diagram && data != null && data.DetailedMap != null ? data.DetailedMap.Diagram : null;
+            }
+        }
+
+        private PointF[] RouteA { get { return ActiveDiagram == null ? session.Data.RouteA : session.Data.DiagramA; } }
+        private PointF[] RouteB { get { return ActiveDiagram == null ? session.Data.RouteB : session.Data.DiagramB; } }
+        private Color LineA { get { return ActiveDiagram == null || Theme.IsLight ? Theme.Red : Theme.Mix(Theme.Red, Color.Black, .24); } }
+        private Color LineB { get { return ActiveDiagram == null || Theme.IsLight ? Theme.Blue : Theme.Mix(Theme.Blue, Color.Black, .29); } }
+
+        private TrackSurface RoadSurface
+        {
+            get
+            {
+                TrackDiagram diagram = ActiveDiagram;
+                if (diagram != null) return diagram.Surface;
+                NavarraMap detailed = session.Data.DetailedMap;
+                return detailed == null ? null : detailed.Surface;
+            }
+        }
+
         internal MapView(Session session)
         {
             this.session = session;
@@ -234,18 +259,20 @@ namespace LapDance
         internal void SetMode(TrackMode mode)
         {
             if (Mode == mode) return;
+            bool wasDiagram = ActiveDiagram != null;
             Mode = mode;
-            InvalidateLayer();
+            if (wasDiagram != (ActiveDiagram != null)) FitSelection();
+            else InvalidateLayer();
         }
 
         private void FitRange(int left, int right)
         {
-            Comparison data = session.Data;
+            PointF[] routeA = RouteA, routeB = RouteB;
             float x1 = float.MaxValue, y1 = float.MaxValue, x2 = float.MinValue, y2 = float.MinValue;
             for (int i = left; i <= right; i++)
             {
-                PointF a = Rotate(data.RouteA[i].X, data.RouteA[i].Y);
-                PointF b = Rotate(data.RouteB[i].X, data.RouteB[i].Y);
+                PointF a = Rotate(routeA[i].X, routeA[i].Y);
+                PointF b = Rotate(routeB[i].X, routeB[i].Y);
                 x1 = Math.Min(x1, Math.Min(a.X, b.X));
                 x2 = Math.Max(x2, Math.Max(a.X, b.X));
                 y1 = Math.Min(y1, Math.Min(a.Y, b.Y));
@@ -314,22 +341,32 @@ namespace LapDance
             }
             Comparison data = session.Data;
             bool aerial = data.DetailedMap != null && Mode == TrackMode.Photo;
+            TrackDiagram diagram = ActiveDiagram;
             if (aerial) DrawAerial(g, data.DetailedMap);
-            if (!aerial && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
+            if (diagram != null)
+            {
+                Color road = Theme.IsLight ? Theme.Mix(Theme.Plot, Theme.Text, .26) : Color.FromArgb(233, 233, 239);
+                using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(diagram.Surface.Asphalt), FillMode.Alternate);
+            }
+            else if (!aerial && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
             else if (!aerial)
                 using (Pen baseLine = Theme.TrackPen(Theme.Track, 9)) g.DrawLines(baseLine, Project(data.Center));
             if (session.HasSection)
             {
                 DrawRoadTint(g, session.Start, session.End, 69);
-                DrawLines(g, Project(data.RouteA), Project(data.RouteB), aerial, 146);
+                DrawLines(g, Project(RouteA), Project(RouteB), aerial, 146);
                 DrawRangeLines(g, session.Start, session.End, aerial);
             }
-            else DrawLines(g, Project(data.RouteA), Project(data.RouteB), aerial, 255);
-            DrawRouteMarks(g, data, aerial);
-            DrawScale(g, aerial);
+            else DrawLines(g, Project(RouteA), Project(RouteB), aerial, 255);
+            if (diagram != null) DrawTurnLabels(g, diagram);
+            else
+            {
+                DrawRouteMarks(g, data, aerial);
+                DrawScale(g, aerial);
+            }
         }
 
-        private static void DrawLines(Graphics g, PointF[] a, PointF[] b, bool aerial, int opacity)
+        private void DrawLines(Graphics g, PointF[] a, PointF[] b, bool aerial, int opacity)
         {
             if (aerial)
             {
@@ -339,14 +376,13 @@ namespace LapDance
                     g.DrawLines(outline, b);
                 }
             }
-            using (Pen red = Theme.TrackPen(Color.FromArgb(opacity, Theme.Red), 2.05f)) g.DrawLines(red, a);
-            using (Pen blue = Theme.TrackPen(Color.FromArgb(opacity, Theme.Blue), 2.05f)) g.DrawLines(blue, b);
+            using (Pen red = Theme.TrackPen(Color.FromArgb(opacity, LineA), 2.05f)) g.DrawLines(red, a);
+            using (Pen blue = Theme.TrackPen(Color.FromArgb(opacity, LineB), 2.05f)) g.DrawLines(blue, b);
         }
 
         private void DrawRangeLines(Graphics g, double from, double to, bool aerial)
         {
-            Comparison data = session.Data;
-            DrawLines(g, Trace(data.RouteA, from, to), Trace(data.RouteB, from, to), aerial, 255);
+            DrawLines(g, Trace(RouteA, from, to), Trace(RouteB, from, to), aerial, 255);
         }
 
         private PointF[] Trace(PointF[] route, double from, double to)
@@ -364,7 +400,7 @@ namespace LapDance
         private PointF[] RoadSection(double from, double to)
         {
             Comparison data = session.Data;
-            TrackSurface surface = data.DetailedMap == null ? null : data.DetailedMap.Surface;
+            TrackSurface surface = RoadSurface;
             return surface == null ? Trace(data.Center, from, to) : Project(surface.Section(from, to, data.Length));
         }
 
@@ -372,7 +408,7 @@ namespace LapDance
         {
             PointF[] ribbon = RoadSection(from, to);
             Color tint = Color.FromArgb(opacity, Theme.Blue);
-            if (session.Data.DetailedMap != null && session.Data.DetailedMap.Surface != null)
+            if (RoadSurface != null)
                 using (SolidBrush fill = new SolidBrush(tint)) g.FillPolygon(fill, ribbon);
             else
                 using (Pen pen = Theme.TrackPen(tint, 9)) g.DrawLines(pen, ribbon);
@@ -388,25 +424,26 @@ namespace LapDance
                 DrawRangeLines(g, session.PreviewStart, session.PreviewEnd, Mode == TrackMode.Photo);
             }
             double ahead = ArrowStation(data.Length);
-            DrawMarker(g, data.RouteA, Theme.Red, ahead);
-            DrawMarker(g, data.RouteB, Theme.Blue, ahead);
+            DrawMarker(g, RouteA, LineA, ahead);
+            DrawMarker(g, RouteB, LineB, ahead);
         }
 
         protected override Rectangle CursorBounds()
         {
             Comparison data = session.Data;
             if (data == null) return Rectangle.Empty;
+            PointF[] routeA = RouteA, routeB = RouteB;
             double ahead = ArrowStation(data.Length);
             Rectangle dirty = BoundsOf(new[] {
-                Screen(data.MapAt(data.RouteA, session.Cursor)), Screen(data.MapAt(data.RouteA, ahead)),
-                Screen(data.MapAt(data.RouteB, session.Cursor)), Screen(data.MapAt(data.RouteB, ahead))
+                Screen(data.MapAt(routeA, session.Cursor)), Screen(data.MapAt(routeA, ahead)),
+                Screen(data.MapAt(routeB, session.Cursor)), Screen(data.MapAt(routeB, ahead))
             });
             if (session.HasPreview)
             {
                 double lo = session.PreviewStart, hi = session.PreviewEnd;
                 dirty = Rectangle.Union(dirty, BoundsOf(RoadSection(lo, hi)));
-                dirty = Rectangle.Union(dirty, BoundsOf(Trace(data.RouteA, lo, hi)));
-                dirty = Rectangle.Union(dirty, BoundsOf(Trace(data.RouteB, lo, hi)));
+                dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeA, lo, hi)));
+                dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeB, lo, hi)));
             }
             dirty.Inflate(10, 10);
             return Rectangle.Intersect(ClientRectangle, dirty);
@@ -504,6 +541,21 @@ namespace LapDance
             return result;
         }
 
+        private void DrawTurnLabels(Graphics g, TrackDiagram diagram)
+        {
+            using (Font font = Theme.Font(9, true))
+            using (SolidBrush ink = new SolidBrush(Theme.Text))
+            using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                for (int i = 0; i < diagram.TurnLabels.Length; i++)
+                {
+                    PointF screen = Screen(diagram.TurnLabels[i]);
+                    if (!ClientRectangle.Contains(Point.Round(screen))) continue;
+                    g.DrawString((i + 1).ToString(Ui.Culture), font, ink, new RectangleF(screen.X - 14, screen.Y - 10, 28, 20), format);
+                }
+            }
+        }
+
         private void DrawRouteMarks(Graphics g, Comparison data, bool aerial)
         {
             using (Font font = Theme.Font(8, true))
@@ -561,8 +613,8 @@ namespace LapDance
             Comparison data = session.Data;
             PointF test = World(point);
             double radius = 24 / WorldScale, closest = radius * radius;
-            double first = ClosestStation(data.RouteA, test, radius, data.Step, ref closest);
-            double second = ClosestStation(data.RouteB, test, radius, data.Step, ref closest);
+            double first = ClosestStation(RouteA, test, radius, data.Step, ref closest);
+            double second = ClosestStation(RouteB, test, radius, data.Step, ref closest);
             return second >= 0 ? second : first;
         }
 

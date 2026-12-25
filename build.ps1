@@ -7,15 +7,16 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 }
 
 $target = [IO.Path]::GetFullPath($OutputPath)
-$sources = @('LapData.cs', 'IbtLap.cs', 'NavarraMap.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @('LapData.cs', 'IbtLap.cs', 'NavarraMap.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
 $icon = Join-Path $PSScriptRoot 'lapdance.ico'
 $axis = Join-Path $PSScriptRoot 'maps\navarra-speedlong.axis'
 $photo = Join-Path $PSScriptRoot 'maps\navarra-speedlong.jpg'
 $surface = Join-Path $PSScriptRoot 'maps\navarra-speedlong.surface'
+$diagram = Join-Path $PSScriptRoot 'maps\navarra-speedlong.diagram'
 & $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
     /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
     "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$axis,LapDance.Navarra.Axis" `
-    "/resource:$photo,LapDance.Navarra.Photo" "/resource:$surface,LapDance.Navarra.Surface" "/out:$target" @sources
+    "/resource:$photo,LapDance.Navarra.Photo" "/resource:$surface,LapDance.Navarra.Surface" "/resource:$diagram,LapDance.Navarra.Diagram" "/out:$target" @sources
 if ($LASTEXITCODE -ne 0) { throw "Компилятор завершился с кодом $LASTEXITCODE." }
 Get-Item -LiteralPath $target
