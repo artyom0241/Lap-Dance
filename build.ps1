@@ -1,0 +1,21 @@
+param([string]$OutputPath = (Join-Path $PSScriptRoot 'LapDance.exe'))
+
+$ErrorActionPreference = 'Stop'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path -LiteralPath $compiler)) {
+    throw 'Не найден компилятор C# из .NET Framework 4.x.'
+}
+
+$target = [IO.Path]::GetFullPath($OutputPath)
+$sources = @('LapData.cs', 'IbtLap.cs', 'NavarraMap.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$manifest = Join-Path $PSScriptRoot 'app.manifest'
+$icon = Join-Path $PSScriptRoot 'lapdance.ico'
+$axis = Join-Path $PSScriptRoot 'maps\navarra-speedlong.axis'
+$photo = Join-Path $PSScriptRoot 'maps\navarra-speedlong.jpg'
+$surface = Join-Path $PSScriptRoot 'maps\navarra-speedlong.surface'
+& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
+    /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
+    "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$axis,LapDance.Navarra.Axis" `
+    "/resource:$photo,LapDance.Navarra.Photo" "/resource:$surface,LapDance.Navarra.Surface" "/out:$target" @sources
+if ($LASTEXITCODE -ne 0) { throw "Компилятор завершился с кодом $LASTEXITCODE." }
+Get-Item -LiteralPath $target

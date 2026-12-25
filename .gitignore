@@ -1,0 +1,8 @@
+*.exe
+*.pdb
+*.blap
+*.olap
+*.ibt
+bin/
+obj/
+.vs/

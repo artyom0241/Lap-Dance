@@ -1,0 +1,816 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+[assembly: System.Reflection.AssemblyTitle("Lap Dance")]
+[assembly: System.Reflection.AssemblyProduct("Lap Dance")]
+[assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
+[assembly: System.Reflection.AssemblyVersion("1.4.1.0")]
+
+namespace LapDance
+{
+    internal sealed class MainForm : Form
+    {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        private readonly Preferences preferences;
+        private readonly Session session;
+        private readonly MapView map;
+        private readonly ChartView chart, comparisonCharts;
+        private readonly Lap[] laps = new Lap[2];
+        private readonly Label[] fileNames = new Label[2], fileMetadata = new Label[2], lapTimes = new Label[2];
+        private readonly Button[] fileButtons = new Button[2];
+        private readonly Label[] values = new Label[6];
+        private readonly ToolTip tips = new ToolTip();
+        private TableLayoutPanel root, workspace, mapCard, chartCard, mapBody, chartBody;
+        private Label trackTitle, positionTitle, windowSummary, mapNote;
+        private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles;
+        private FlowLayoutPanel sectors;
+        private string directory;
+        private bool readingTelemetry;
+
+        internal MainForm() : this(true) { }
+
+        internal MainForm(bool persistent)
+        {
+            session = new Session(this);
+            preferences = new Preferences(persistent);
+            Ui.English = preferences.English;
+            Theme.Apply(preferences.Light, preferences.CurrentPalette);
+            Text = "Lap Dance · iRacing";
+            BackColor = Theme.Background;
+            ForeColor = Theme.Text;
+            Font = Theme.Font(9);
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            StartPosition = FormStartPosition.CenterScreen;
+            Rectangle screen = Screen.PrimaryScreen.WorkingArea;
+            Size = new Size(Math.Min(1520, screen.Width - 28), Math.Min(940, screen.Height - 25));
+            MinimumSize = new Size(Math.Min(1050, screen.Width), Math.Min(685, screen.Height));
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96, 96);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "lapfiles");
+            map = new MapView(session) { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            chart = new ChartView(session) { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            comparisonCharts = new ChartView(session, true) { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 0, 0) };
+            map.MouseEnter += delegate { if (ContainsFocus) map.Focus(); };
+            chart.MouseEnter += delegate { if (ContainsFocus) chart.Focus(); };
+            comparisonCharts.MouseEnter += delegate { if (ContainsFocus) comparisonCharts.Focus(); };
+            map.SetMode(preferences.Map);
+            session.ViewChanged += UpdateWindow;
+            session.CursorChanged += UpdateReadout;
+            RebuildUi();
+        }
+
+        private void RebuildUi()
+        {
+            SuspendLayout();
+            if (root != null)
+            {
+                map.Parent.Controls.Remove(map);
+                chart.Parent.Controls.Remove(chart);
+                comparisonCharts.Parent.Controls.Remove(comparisonCharts);
+                root.Dispose();
+            }
+            tips.RemoveAll();
+            BackColor = Theme.Background;
+            ForeColor = Theme.Text;
+            map.RefreshAppearance();
+            chart.RefreshAppearance();
+            comparisonCharts.RefreshAppearance();
+            map.AccessibleName = Ui.T("Карта траекторий", "Driving lines map");
+            chart.AccessibleName = Ui.T("Графики телеметрии", "Telemetry charts");
+            comparisonCharts.AccessibleName = Ui.T("Расхождение и дельта", "Line difference and lap delta");
+            BuildLayout();
+            WireDrop(this);
+            ResumeLayout(true);
+            RefreshLaps();
+            ApplyTitleBar();
+        }
+
+        private void BuildLayout()
+        {
+            root = Table(1, 5, Theme.Background);
+            root.Padding = new Padding(23, 13, 23, 8);
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 51));
+            Controls.Add(root);
+
+            root.Controls.Add(BuildHeader(), 0, 0);
+            TableLayoutPanel upload = Table(2, 1, Theme.Background);
+            upload.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            upload.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            upload.Controls.Add(BuildFileCard(0), 0, 0);
+            upload.Controls.Add(BuildFileCard(1), 1, 0);
+            root.Controls.Add(upload, 0, 1);
+            root.Controls.Add(BuildMetrics(), 0, 2);
+
+            workspace = Table(2, 1, Theme.Background);
+            workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
+            workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+            mapCard = BuildMap();
+            chartCard = BuildCharts();
+            workspace.Controls.Add(mapCard, 0, 0);
+            workspace.Controls.Add(chartCard, 1, 0);
+            root.Controls.Add(workspace, 0, 3);
+            root.Controls.Add(BuildFooter(), 0, 4);
+        }
+
+        private Control BuildHeader()
+        {
+            TableLayoutPanel header = Table(3, 1, Theme.Surface, 15, true, true);
+            header.Padding = new Padding(15, 0, 8, 0);
+            header.Margin = new Padding(0, 0, 0, 12);
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 477));
+            Label title = Caption("Lap Dance", 21, Theme.Text, true);
+            title.BackColor = Color.Transparent;
+            title.TextAlign = ContentAlignment.MiddleLeft;
+            header.Controls.Add(title, 0, 0);
+            trackTitle = Caption("iRacing", 11, Theme.Muted, true);
+            trackTitle.BackColor = Color.Transparent;
+            trackTitle.TextAlign = ContentAlignment.MiddleLeft;
+            header.Controls.Add(trackTitle, 1, 0);
+
+            FlowLayoutPanel actions = Flow(FlowDirection.RightToLeft);
+            actions.BackColor = Color.Transparent;
+            actions.Padding = new Padding(0, 10, 0, 0);
+            Button open = ActionButton(Ui.T("Открыть пару", "Open two laps"), 123, true);
+            open.Click += delegate { SelectPair(); };
+            actions.Controls.Add(open);
+            Button settings = ActionButton(Ui.T("Настройки ▾", "Settings ▾"), 103);
+            settings.Click += delegate { ShowSettings(settings); };
+            actions.Controls.Add(settings);
+            mapChoice = ActionButton("", 143);
+            mapChoice.Click += delegate { ShowMapMenu(); };
+            actions.Controls.Add(mapChoice);
+            swap = ActionButton("A ↔ B", 84);
+            swap.AccessibleName = Ui.T("Поменять круги A и B", "Swap laps A and B");
+            tips.SetToolTip(swap, swap.AccessibleName);
+            swap.Click += delegate { if (laps[0] != null && laps[1] != null) SetLaps(laps[1], laps[0]); };
+            actions.Controls.Add(swap);
+            header.Controls.Add(actions, 2, 0);
+            return header;
+        }
+
+        private Control BuildFileCard(int slot)
+        {
+            Color color = slot == 0 ? Theme.Red : Theme.Blue;
+            TableLayoutPanel card = Table(4, 1, Theme.Surface, 15);
+            card.Padding = new Padding(12, 6, 10, 6);
+            card.Margin = slot == 0 ? new Padding(0, 0, 7, 11) : new Padding(7, 0, 0, 11);
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 43));
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 106));
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+
+            CaptionLabel marker = Caption(slot == 0 ? "A" : "B", 14, color, true);
+            marker.TextAlign = ContentAlignment.MiddleCenter;
+            marker.Chip = Theme.Mix(Theme.Surface, color, 0.16);
+            marker.Margin = new Padding(0, 8, 7, 8);
+            card.Controls.Add(marker, 0, 0);
+
+            TableLayoutPanel content = Table(1, 2, Theme.Surface);
+            content.Padding = new Padding(6, 5, 7, 2);
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 56));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+            fileNames[slot] = Caption("", 12, Theme.Text, true);
+            fileMetadata[slot] = Caption("", 9, Theme.Muted);
+            fileNames[slot].TextAlign = fileMetadata[slot].TextAlign = ContentAlignment.MiddleLeft;
+            content.Controls.Add(fileNames[slot], 0, 0);
+            content.Controls.Add(fileMetadata[slot], 0, 1);
+            card.Controls.Add(content, 1, 0);
+
+            CaptionLabel time = Caption("", 11, color, true);
+            time.TextAlign = ContentAlignment.MiddleCenter;
+            time.Chip = Theme.Mix(Theme.Surface, color, 0.12);
+            time.Margin = new Padding(2, 10, 9, 10);
+            lapTimes[slot] = time;
+            card.Controls.Add(time, 2, 0);
+
+            fileButtons[slot] = ActionButton(Ui.T("Открыть", "Open"), 92);
+            fileButtons[slot].Anchor = AnchorStyles.Right;
+            fileButtons[slot].Click += delegate { SelectSingle(slot); };
+            card.Controls.Add(fileButtons[slot], 3, 0);
+            return card;
+        }
+
+        private Control BuildMetrics()
+        {
+            string[] labels = {
+                Ui.T("ПОЗИЦИЯ", "DISTANCE"), Ui.T("ДЕЛЬТА A − B", "TIME DELTA A − B"),
+                Ui.T("РАСХОЖДЕНИЕ", "LINE DIFFERENCE"), Ui.T("СКОРОСТЬ A / B", "SPEED A / B"),
+                Ui.T("ГАЗ A / B", "THROTTLE A / B"), Ui.T("ТОРМОЗ A / B", "BRAKE A / B")
+            };
+            TableLayoutPanel row = Table(labels.Length, 1, Theme.Background);
+            for (int i = 0; i < labels.Length; i++)
+            {
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / labels.Length));
+                TableLayoutPanel card = Table(1, 2, Theme.Surface, 13);
+                card.Padding = new Padding(12, 6, 8, 4);
+                card.Margin = new Padding(i == 0 ? 0 : 4, 0, i == labels.Length - 1 ? 0 : 4, 10);
+                card.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+                card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                Label name = Caption(labels[i], 8, Theme.Muted, true);
+                if (i == 0) positionTitle = name;
+                values[i] = Caption("—", i == 3 ? 13 : 15, i == 1 ? Theme.Accent : Theme.Text, true);
+                values[i].TextAlign = ContentAlignment.MiddleLeft;
+                card.Controls.Add(name, 0, 0);
+                card.Controls.Add(values[i], 0, 1);
+                row.Controls.Add(card, i, 0);
+            }
+            return row;
+        }
+
+        private TableLayoutPanel BuildMap()
+        {
+            TableLayoutPanel card = WorkCard(0);
+            TableLayoutPanel head = Table(2, 1, Theme.Surface);
+            head.Padding = new Padding(6, 1, 4, 1);
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 167));
+            Label title = Caption(Ui.T("Карта траекторий", "Driving lines"), 12, Theme.Text, true);
+            title.TextAlign = ContentAlignment.MiddleLeft;
+            head.Controls.Add(title, 0, 0);
+            FlowLayoutPanel tools = Flow(FlowDirection.RightToLeft);
+            tools.Padding = new Padding(0, 4, 0, 0);
+            fit = ActionButton(Ui.T("Вся карта", "Fit map"), 80);
+            fit.Click += delegate { map.FitLap(); };
+            tips.SetToolTip(fit, Ui.T("Показать всю трассу и сбросить поворот карты.", "Fit the full circuit and reset the map rotation."));
+            plus = ActionButton("+", 30);
+            plus.AccessibleName = Ui.T("Приблизить карту", "Zoom in on map");
+            plus.Click += delegate { map.ZoomIn(); };
+            minus = ActionButton("−", 30);
+            minus.AccessibleName = Ui.T("Отдалить карту", "Zoom out on map");
+            minus.Click += delegate { map.ZoomOut(); };
+            tools.Controls.AddRange(new Control[] { fit, plus, minus });
+            head.Controls.Add(tools, 1, 0);
+            card.Controls.Add(head, 0, 0);
+            mapBody = Table(1, 2, Theme.Border, 9, false);
+            mapBody.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
+            mapBody.RowStyles.Add(new RowStyle(SizeType.Percent, 30));
+            mapBody.Controls.Add(map, 0, 0);
+            mapBody.Controls.Add(comparisonCharts, 0, 1);
+            card.Controls.Add(mapBody, 0, 1);
+            mapNote = NoteLabel("");
+            card.Controls.Add(mapNote, 0, 2);
+            return card;
+        }
+
+        private TableLayoutPanel BuildCharts()
+        {
+            TableLayoutPanel card = WorkCard(1);
+            TableLayoutPanel head = Table(2, 1, Theme.Surface);
+            head.Padding = new Padding(6, 1, 4, 1);
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+            Label title = Caption(Ui.T("Телеметрия", "Telemetry"), 12, Theme.Text, true);
+            title.TextAlign = ContentAlignment.MiddleLeft;
+            head.Controls.Add(title, 0, 0);
+            telemetryFiles = ActionButton(Ui.T("Данные IBT ▾", "IBT data ▾"), 116);
+            telemetryFiles.Anchor = AnchorStyles.Right;
+            telemetryFiles.Click += delegate { ShowTelemetryMenu(); };
+            tips.SetToolTip(telemetryFiles, Ui.T("Добавь обороты двигателя и угол руля из записи того же круга.",
+                "Add RPM and steering wheel angle from a recording of the same lap."));
+            head.Controls.Add(telemetryFiles, 1, 0);
+            card.Controls.Add(head, 0, 0);
+
+            chartBody = Table(1, 2, Theme.Border, 9, false);
+            chartBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            chartBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+            chartBody.Controls.Add(chart, 0, 0);
+            card.Controls.Add(chartBody, 0, 1);
+            card.Controls.Add(NoteLabel(Ui.T("Выдели участок на графике. Клик закрепляет точку, Esc снимает фиксацию.",
+                "Drag to select a section. Click to pin, Esc to release.")), 0, 2);
+            return card;
+        }
+
+        private Control BuildFooter()
+        {
+            TableLayoutPanel footer = Table(3, 1, Theme.Background);
+            footer.Padding = new Padding(0, 9, 0, 0);
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 264));
+            sectors = Flow(FlowDirection.LeftToRight);
+            sectors.AutoScroll = true;
+            sectors.Padding = new Padding(0, 2, 0, 0);
+            footer.Controls.Add(sectors, 0, 0);
+            windowSummary = Caption("", 10, Theme.Text, true);
+            windowSummary.TextAlign = ContentAlignment.MiddleCenter;
+            footer.Controls.Add(windowSummary, 1, 0);
+            FlowLayoutPanel tools = Flow(FlowDirection.RightToLeft);
+            tools.Padding = new Padding(0, 2, 0, 0);
+            full = ActionButton(Ui.T("Весь круг", "Full lap"), 91);
+            full.Click += delegate { ShowFullLap(); };
+            peak = ActionButton(Ui.T("Макс. расхождение", "Largest line gap"), 154);
+            peak.Click += delegate { ShowPeak(); };
+            tools.Controls.Add(full);
+            tools.Controls.Add(peak);
+            footer.Controls.Add(tools, 2, 0);
+            return footer;
+        }
+
+        private static TableLayoutPanel WorkCard(int slot)
+        {
+            TableLayoutPanel card = Table(1, 3, Theme.Surface, 17);
+            card.Margin = slot == 0 ? new Padding(0, 0, 7, 0) : new Padding(7, 0, 0, 0);
+            card.Padding = new Padding(8, 1, 8, 1);
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            card.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
+            return card;
+        }
+
+        private static TableLayoutPanel Table(int columns, int rows, Color color, int radius = 0, bool border = true, bool header = false)
+        {
+            TableLayoutPanel table = radius > 0 ? new CardPanel(radius, border, header) : new TableLayoutPanel();
+            table.ColumnCount = columns;
+            table.RowCount = rows;
+            table.Dock = DockStyle.Fill;
+            table.BackColor = color;
+            table.Margin = Padding.Empty;
+            if (rows == 1) table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            return table;
+        }
+
+        private static FlowLayoutPanel Flow(FlowDirection direction)
+        {
+            return new FlowLayoutPanel { FlowDirection = direction, WrapContents = false, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        }
+
+        private static CaptionLabel Caption(string text, float size, Color color, bool bold = false)
+        {
+            return new CaptionLabel { Text = text, Font = Theme.Font(size, bold), ForeColor = color, Dock = DockStyle.Fill, AutoEllipsis = true, Margin = Padding.Empty, UseMnemonic = false };
+        }
+
+        private static Label NoteLabel(string text)
+        {
+            Label label = Caption(text, 8.3f, Theme.Muted);
+            label.Padding = new Padding(10, 0, 7, 0);
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            return label;
+        }
+
+        private static Button ActionButton(string text, int width, bool primary = false)
+        {
+            return new CapsuleButton {
+                Text = text, Width = width, Height = 34, Font = Theme.Font(9, true), ForeColor = Theme.Text, Primary = primary,
+                UseVisualStyleBackColor = false, UseMnemonic = false, Margin = new Padding(3, 0, 3, 0)
+            };
+        }
+
+        private void ShowSettings(Button anchor)
+        {
+            ContextMenuStrip menu = NewMenu();
+            ToolStripMenuItem theme = new ToolStripMenuItem(Ui.T("Тема", "Theme"));
+            theme.DropDownItems.Add(MenuItem(Ui.T("Тёмная", "Dark"), !preferences.Light, true, delegate { SetPreferences(preferences.English, false); }));
+            theme.DropDownItems.Add(MenuItem(Ui.T("Светлая", "Light"), preferences.Light, true, delegate { SetPreferences(preferences.English, true); }));
+            ToolStripMenuItem language = new ToolStripMenuItem(Ui.T("Язык", "Language"));
+            language.DropDownItems.Add(MenuItem("Русский", !preferences.English, true, delegate { SetPreferences(false, preferences.Light); }));
+            language.DropDownItems.Add(MenuItem("English", preferences.English, true, delegate { SetPreferences(true, preferences.Light); }));
+            menu.Items.Add(theme);
+            menu.Items.Add(PaletteMenu(false));
+            menu.Items.Add(PaletteMenu(true));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(language);
+            menu.Show(anchor, 0, anchor.Height);
+        }
+
+        private ToolStripMenuItem PaletteMenu(bool light)
+        {
+            ToolStripMenuItem group = new ToolStripMenuItem(light ? Ui.T("Светлая палитра", "Light palette") : Ui.T("Тёмная палитра", "Dark palette"));
+            string current = light ? preferences.LightPalette : preferences.DarkPalette;
+            foreach (Palette palette in light ? Palette.Light : Palette.Dark)
+            {
+                Palette choice = palette;
+                ToolStripMenuItem option = MenuItem(Ui.T(choice.Russian, choice.English), preferences.Light == light && choice.Id == current,
+                    true, delegate { SetPreferences(preferences.English, light, choice.Id); });
+                Bitmap swatch = new Bitmap(20, 14);
+                using (Graphics g = Graphics.FromImage(swatch))
+                using (SolidBrush accent = new SolidBrush(choice.Accent))
+                using (Pen border = new Pen(Theme.Muted))
+                {
+                    g.Clear(choice.Background);
+                    g.FillRectangle(accent, 10, 1, 9, 12);
+                    g.DrawRectangle(border, 0, 0, 19, 13);
+                }
+                option.Image = swatch;
+                option.Disposed += delegate { swatch.Dispose(); };
+                group.DropDownItems.Add(option);
+            }
+            return group;
+        }
+
+        internal void SetPreferences(bool english, bool light, string paletteId = null)
+        {
+            string current = light ? preferences.LightPalette : preferences.DarkPalette;
+            string selected = paletteId == null ? current : Palette.Find(light, paletteId).Id;
+            if (preferences.English == english && preferences.Light == light && selected == current) return;
+            preferences.English = Ui.English = english;
+            preferences.Light = light;
+            if (light) preferences.LightPalette = selected;
+            else preferences.DarkPalette = selected;
+            Theme.Apply(light, preferences.CurrentPalette);
+            preferences.Save();
+            RebuildUi();
+        }
+
+        private ContextMenuStrip NewMenu()
+        {
+            ContextMenuStrip result = new ContextMenuStrip {
+                Font = Theme.Font(10), ForeColor = Theme.Text,
+                Renderer = new ToolStripProfessionalRenderer(new MenuPalette()) { RoundedEdges = true }
+            };
+            result.Closed += delegate { BeginInvoke(new Action(result.Dispose)); };
+            return result;
+        }
+
+        private static ToolStripMenuItem MenuItem(string label, bool selected, bool enabled, Action action)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(label) { Checked = selected, Enabled = enabled, ForeColor = Theme.Text };
+            item.Click += delegate { action(); };
+            return item;
+        }
+
+        private void ShowMapMenu()
+        {
+            bool photoAvailable = session.Data != null && session.Data.DetailedMap != null;
+            ContextMenuStrip menu = NewMenu();
+            menu.Items.Add(MenuItem(Ui.T("Схема", "Diagram"), preferences.Map == TrackMode.Diagram, true, delegate { ChooseMap(TrackMode.Diagram); }));
+            menu.Items.Add(MenuItem(Ui.T("Аэрофото Navarra", "Navarra aerial photo"), preferences.Map == TrackMode.Photo, photoAvailable, delegate { ChooseMap(TrackMode.Photo); }));
+            menu.Items.Add(MenuItem(Ui.T("Выключить карту", "Hide map"), preferences.Map == TrackMode.Off, true, delegate { ChooseMap(TrackMode.Off); }));
+            menu.Show(mapChoice, 0, mapChoice.Height);
+        }
+
+        internal void ChooseMap(TrackMode mode)
+        {
+            preferences.Map = mode;
+            preferences.Save();
+            ApplyMapMode();
+        }
+
+        private void ShowTelemetryMenu()
+        {
+            ContextMenuStrip menu = NewMenu();
+            for (int i = 0; i < laps.Length; i++)
+            {
+                int slot = i;
+                Lap lap = laps[slot];
+                string label = slot == 0 ? "A" : "B";
+                menu.Items.Add(MenuItem(Ui.T("Открыть IBT для ", "Open IBT for ") + label, lap != null && lap.Telemetry != null,
+                    lap != null && !lap.Optimal, delegate { SelectTelemetry(slot); }));
+                if (lap != null && lap.Telemetry != null)
+                    menu.Items.Add(MenuItem(Ui.T("Убрать IBT у ", "Remove IBT from ") + label, false, true,
+                        delegate { lap.Telemetry = null; session.RefreshTelemetry(); RefreshLaps(); }));
+            }
+            menu.Show(telemetryFiles, 0, telemetryFiles.Height);
+        }
+
+        private async void SelectTelemetry(int slot)
+        {
+            Lap target = laps[slot];
+            if (target == null || target.Optimal || readingTelemetry) return;
+            string file;
+            using (OpenFileDialog picker = new OpenFileDialog {
+                Filter = Ui.T("Запись телеметрии iRacing", "iRacing telemetry recording") + " (*.ibt)|*.ibt",
+                Title = Ui.T("Выбери запись с тем же кругом", "Choose a recording of the same lap"),
+                RestoreDirectory = true, CheckFileExists = true,
+                InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "telemetry")
+            })
+            {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                file = picker.FileName;
+            }
+            readingTelemetry = true;
+            RefreshTelemetryButton();
+            try
+            {
+                IbtLap telemetry = await Task.Run(delegate { return IbtLap.Read(file, target); });
+                if (!IsDisposed && Array.IndexOf(laps, target) >= 0)
+                {
+                    target.Telemetry = telemetry;
+                    session.RefreshTelemetry();
+                    RefreshLaps();
+                }
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is InvalidDataException)) throw;
+                if (!IsDisposed)
+                    MessageBox.Show(this, error.Message, Ui.T("Не удалось открыть IBT", "Couldn't open IBT"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally
+            {
+                readingTelemetry = false;
+                if (!IsDisposed) RefreshTelemetryButton();
+            }
+        }
+
+        private void RefreshTelemetryButton()
+        {
+            telemetryFiles.Enabled = !readingTelemetry && session.Data != null && (!laps[0].Optimal || !laps[1].Optimal);
+            telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение IBT…", "Reading IBT…") : Ui.T("Данные IBT ▾", "IBT data ▾");
+        }
+
+        private void ApplyMapMode()
+        {
+            TrackMode effective = preferences.Map;
+            bool photoAvailable = session.Data != null && session.Data.DetailedMap != null;
+            if (effective == TrackMode.Photo && !photoAvailable) effective = TrackMode.Diagram;
+            bool hidden = effective == TrackMode.Off;
+            map.SetMode(effective);
+            workspace.ColumnStyles[0].SizeType = hidden ? SizeType.Absolute : SizeType.Percent;
+            workspace.ColumnStyles[0].Width = hidden ? 0 : 48;
+            mapCard.Visible = !hidden;
+            chartCard.Margin = new Padding(hidden ? 0 : 6, 0, 0, 0);
+            TableLayoutPanel owner = hidden ? chartBody : mapBody;
+            chartBody.RowStyles[0].Height = hidden ? 71 : 100;
+            chartBody.RowStyles[1].SizeType = hidden ? SizeType.Percent : SizeType.Absolute;
+            chartBody.RowStyles[1].Height = hidden ? 29 : 0;
+            if (comparisonCharts.Parent != owner) owner.Controls.Add(comparisonCharts, 0, 1);
+            mapChoice.Text = effective == TrackMode.Off ? Ui.T("Карта выкл. ▾", "Map off ▾") :
+                effective == TrackMode.Photo ? Ui.T("Аэрофото ▾", "Aerial photo ▾") : Ui.T("Карта-схема ▾", "Track diagram ▾");
+            UpdateMapNote();
+        }
+
+        private void SelectPair()
+        {
+            using (OpenFileDialog dialog = Dialog(true))
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK) TryOpen(delegate { OpenPaths(dialog.FileNames); });
+            }
+        }
+
+        private void SelectSingle(int index)
+        {
+            using (OpenFileDialog dialog = Dialog(false))
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK) TryOpen(delegate { OpenAt(index, dialog.FileName); });
+            }
+        }
+
+        private OpenFileDialog Dialog(bool multiple)
+        {
+            return new OpenFileDialog {
+                Filter = Ui.T("Круги iRacing", "iRacing laps") + " (*.blap;*.olap)|*.blap;*.olap", Multiselect = multiple,
+                Title = multiple ? Ui.T("Выбери два круга iRacing", "Choose two iRacing laps") : Ui.T("Выбери круг iRacing", "Choose an iRacing lap"),
+                InitialDirectory = Directory.Exists(directory) ? directory : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                RestoreDirectory = true, CheckFileExists = true
+            };
+        }
+
+        private void TryOpen(Action action)
+        {
+            try { action(); }
+            catch (InvalidDataException error) { MessageBox.Show(this, error.Message, Ui.T("Не удалось открыть круг", "Couldn't open lap"), MessageBoxButtons.OK, MessageBoxIcon.Information); }
+            catch (IOException error) { MessageBox.Show(this, error.Message, Ui.T("Ошибка чтения файла", "File read error"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            catch (UnauthorizedAccessException error) { MessageBox.Show(this, error.Message, Ui.T("Ошибка чтения файла", "File read error"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        internal void OpenPaths(string[] paths)
+        {
+            if (paths.Length == 0 || paths.Length > 2) throw new InvalidDataException(Ui.T("Выбери один или два файла .blap или .olap.", "Select one or two .blap or .olap files."));
+            if (paths.Length == 1) { OpenAt(laps[0] == null || laps[1] != null ? 0 : 1, paths[0]); return; }
+            Lap a = Lap.Read(paths[0]);
+            Lap b = Lap.Read(paths[1]);
+            SetLaps(a, b);
+            directory = Path.GetDirectoryName(paths[0]);
+        }
+
+        private void OpenAt(int index, string path)
+        {
+            Lap selected = Lap.Read(path);
+            try { SetLaps(index == 0 ? selected : laps[0], index == 1 ? selected : laps[1]); }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException(error.Message + "\n\n" + Ui.T("Для смены трассы открой оба файла через «Открыть пару».", "Use ‘Open two laps’ to switch to a different track."));
+            }
+            directory = Path.GetDirectoryName(path);
+        }
+
+        private void SetLaps(Lap a, Lap b)
+        {
+            Comparison comparison = a != null && b != null ? new Comparison(a, b) : null;
+            laps[0] = a;
+            laps[1] = b;
+            session.Replace(comparison);
+            RefreshLaps();
+        }
+
+        private void RefreshLaps()
+        {
+            for (int i = 0; i < laps.Length; i++)
+            {
+                Lap lap = laps[i];
+                fileNames[i].Text = lap == null ? (i == 0 ? Ui.T("Первый круг", "Lap A") : Ui.T("Круг для сравнения", "Reference lap")) :
+                    (string.IsNullOrWhiteSpace(lap.Driver) ? lap.FileName : lap.Driver);
+                lapTimes[i].Text = lap == null ? "" : Values.LapTime(lap.Duration);
+                lapTimes[i].Visible = lap != null;
+                fileMetadata[i].Text = lap == null ? "BLAP / OLAP" : (lap.Optimal ? Ui.T("Оптимальный · ", "Optimal · ") : Ui.T("Лучший · ", "Best · ")) + lap.FileName;
+                fileButtons[i].Text = lap == null ? Ui.T("Открыть", "Open") : Ui.T("Заменить", "Replace");
+                tips.SetToolTip(fileMetadata[i], lap == null ? Ui.T("Выбери локальный файл круга.", "Choose a local lap file.") :
+                    TrackName(lap) + " · " + CarName(lap) + "\n" + lap.FileName + (lap.Telemetry == null ? "" : "\nIBT · " + lap.Telemetry.FileName));
+            }
+            Lap loaded = laps[0] ?? laps[1];
+            trackTitle.Text = loaded == null ? "iRacing" : TrackName(loaded) + "  /  " + CarName(loaded);
+            bool ready = session.Data != null;
+            swap.Enabled = fit.Enabled = peak.Enabled = plus.Enabled = minus.Enabled = full.Enabled = ready;
+            RefreshTelemetryButton();
+            ApplyMapMode();
+            RebuildSectors();
+            UpdateWindow();
+        }
+
+        private static string TrackName(Lap lap)
+        {
+            return string.Equals(lap.Track.Replace('/', '\\'), "navarra\\speedlong", StringComparison.OrdinalIgnoreCase)
+                ? "Navarra Speed Circuit" : Values.LayoutLabel(lap.Track);
+        }
+
+        private static string CarName(Lap lap)
+        {
+            return string.Equals(lap.Car.Replace('/', '\\'), "mx5\\mx52016", StringComparison.OrdinalIgnoreCase)
+                ? "Mazda MX-5 Cup" : Values.LayoutLabel(lap.Car);
+        }
+
+        private void UpdateMapNote()
+        {
+            Comparison data = session.Data;
+            bool detailed = data != null && data.DetailedMap != null;
+            string hint = Ui.T("ЛКМ вдоль траектории выделяет участок. Зажми колёсико для сдвига. Веди мышь с ПКМ влево или вправо для поворота. Прокрутка меняет масштаб.",
+                "Left-drag along a line to select. Middle-drag to pan. Hold the right button and drag sideways to rotate. Scroll to zoom.");
+            mapNote.Text = Ui.T("ЛКМ — участок · СКМ — сдвиг · ПКМ — поворот", "LMB selects · MMB pans · RMB rotates");
+            if (detailed)
+            {
+                mapNote.Text += "  |  PNOA 2023 · SCNE · CC BY 4.0";
+                hint += "\n" + Ui.T("Привязка кругов к снимку приблизительная.", "Lap alignment to the aerial image is approximate.");
+            }
+            else if (data != null && data.ClosureError / data.Length > 0.05)
+                hint += "\n" + Ui.T("Форма трассы приблизительная. Точные поперечные смещения видны на графике.", "Approximate track shape. Use the chart for lateral distances.");
+            tips.SetToolTip(mapNote, hint);
+        }
+
+        private void RebuildSectors()
+        {
+            sectors.SuspendLayout();
+            while (sectors.Controls.Count != 0) sectors.Controls[0].Dispose();
+            Comparison data = session.Data;
+            if (data != null)
+            {
+                for (int i = 0; i < data.A.Sectors.Length; i++)
+                {
+                    Sector sector = data.A.Sectors[i];
+                    double gap = sector.Seconds - data.B.Sectors[i].Seconds;
+                    Button button = ActionButton("S" + (i + 1) + "  " + Values.Signed(gap, 2) + Ui.T(" с", " s"), 99);
+                    button.ForeColor = gap > 0 ? Theme.Red : Theme.Blue;
+                    button.Click += delegate { session.Window(sector.Start, sector.End, true); };
+                    tips.SetToolTip(button, Ui.T("Приблизить сектор", "Zoom to sector"));
+                    sectors.Controls.Add(button);
+                }
+            }
+            sectors.ResumeLayout();
+        }
+
+        private void UpdateWindow()
+        {
+            Comparison data = session.Data;
+            if (data == null) windowSummary.Text = "";
+            else
+            {
+                string scope = session.End - session.Start >= data.Length - 0.1 ? Ui.T("Круг", "Lap") : Ui.T("Отрезок", "Section");
+                windowSummary.Text = scope + "   " + Values.Signed(data.At(session.End).Gap - data.At(session.Start).Gap, 3) + Ui.T(" с", " s");
+            }
+            UpdateReadout();
+        }
+
+        private void UpdateReadout()
+        {
+            Comparison data = session.Data;
+            if (data == null)
+            {
+                for (int i = 0; i < values.Length; i++) values[i].Text = "—";
+                return;
+            }
+            PairPoint point = session.CursorPoint;
+            positionTitle.Text = session.Pinned ? Ui.T("ТОЧКА ЗАКРЕПЛЕНА", "POSITION PINNED") : Ui.T("ПОЗИЦИЯ", "DISTANCE");
+            values[0].Text = Values.Number(point.Distance, 0) + Ui.T(" м", " m");
+            values[1].Text = Values.Signed(point.Gap, 3) + Ui.T(" с", " s");
+            values[2].Text = Values.Number(Math.Abs(point.Offset), 1) + Ui.T(" м", " m") + (Math.Abs(point.Offset) < 0.05 ? "" : point.Offset > 0 ? Ui.T(" левее", " left") : Ui.T(" правее", " right"));
+            values[3].Text = Values.Number(point.SpeedA, 0) + " / " + Values.Number(point.SpeedB, 0) + Ui.T(" км/ч", " km/h");
+            values[4].Text = Values.Number(point.A.Gas * 100, 0) + " / " + Values.Number(point.B.Gas * 100, 0) + " %";
+            values[5].Text = Values.Number(point.A.Brake * 100, 0) + " / " + Values.Number(point.B.Brake * 100, 0) + " %";
+        }
+
+        private void ShowFullLap()
+        {
+            if (session.Data != null) session.Window(0, session.Data.Length, true);
+        }
+
+        private void ShowPeak()
+        {
+            if (session.Data == null) return;
+            double distance = session.Data.PeakOffsetDistance;
+            session.Window(distance - 65, distance + 65, true);
+            session.Point(distance, true);
+        }
+
+        private void WireDrop(Control control)
+        {
+            control.AllowDrop = true;
+            control.DragEnter -= OnFileDrag;
+            control.DragDrop -= OnFileDrop;
+            control.DragEnter += OnFileDrag;
+            control.DragDrop += OnFileDrop;
+            foreach (Control child in control.Controls) WireDrop(child);
+        }
+
+        private void OnFileDrag(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            string[] paths = (string[])e.Data.GetData(DataFormats.FileDrop);
+            if (paths != null && paths.Length >= 1 && paths.Length <= 2) e.Effect = DragDropEffects.Copy;
+        }
+
+        private void OnFileDrop(object sender, DragEventArgs e)
+        {
+            string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths != null) TryOpen(delegate { OpenPaths(paths); });
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys key)
+        {
+            if (key == (Keys.Control | Keys.O)) { SelectPair(); return true; }
+            if (session.Data != null)
+            {
+                if (key == Keys.Escape)
+                {
+                    if (!map.CancelGesture()) session.Unpin();
+                    return true;
+                }
+                if (key == Keys.F) { ShowFullLap(); return true; }
+                if ((key & Keys.KeyCode) == Keys.Left || (key & Keys.KeyCode) == Keys.Right)
+                {
+                    double step = (key & Keys.Shift) == Keys.Shift ? 20 : 2;
+                    double distance = session.Cursor + ((key & Keys.KeyCode) == Keys.Left ? -step : step);
+                    if (distance < session.Start || distance > session.End)
+                        session.Window(session.Start + distance - session.Cursor, session.End + distance - session.Cursor, false);
+                    session.Point(distance, true);
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref message, key);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyTitleBar();
+        }
+
+        private void ApplyTitleBar()
+        {
+            if (!IsHandleCreated) return;
+            int dark = Theme.IsLight ? 0 : 1;
+            DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { tips.Dispose(); session.Dispose(); }
+            base.Dispose(disposing);
+        }
+
+        [STAThread]
+        private static void Main(string[] paths)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            MainForm form = new MainForm();
+            if (paths.Length > 0) form.Shown += delegate { form.TryOpen(delegate { form.OpenPaths(paths); }); };
+            Application.Run(form);
+        }
+    }
+
+    internal sealed class MenuPalette : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground { get { return Theme.Surface; } }
+        public override Color ImageMarginGradientBegin { get { return Theme.Raised; } }
+        public override Color ImageMarginGradientMiddle { get { return Theme.Raised; } }
+        public override Color ImageMarginGradientEnd { get { return Theme.Raised; } }
+        public override Color MenuBorder { get { return Theme.Border; } }
+        public override Color MenuItemSelected { get { return Theme.Hover; } }
+        public override Color MenuItemBorder { get { return Theme.Border; } }
+        public override Color CheckBackground { get { return Theme.Active; } }
+        public override Color CheckSelectedBackground { get { return Theme.Active; } }
+    }
+}
