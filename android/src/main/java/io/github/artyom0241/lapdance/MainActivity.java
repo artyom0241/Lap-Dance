@@ -1,0 +1,593 @@
+package io.github.artyom0241.lapdance;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.text.TextUtils;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import static io.github.artyom0241.lapdance.LapData.*;
+
+public final class MainActivity extends Activity {
+    private static final int PAIR=100, FILE_A=101, FILE_B=102, IBT_A=103, IBT_B=104;
+    private final Workspace state=new Workspace();
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Lap[] laps=new Lap[2];
+    private final TextView[] readings=new TextView[6], metricNames=new TextView[6];
+    private SharedPreferences settings;
+    private boolean english,light,selectionMode,busy,loadingPhoto;
+    private Colors colors;
+    private Numbers numbers;
+    private TrackData.Navarra navarra;
+    private Bitmap image;
+    private LinearLayout mapCard;
+    private MapPlot map;
+    private ChartPlot charts,overview;
+    private ScrollView primaryScroll,secondaryScroll;
+    private TextView windowSummary,mapChoice,mapSelect,chartSelect,mapNote;
+    private ProgressBar progress;
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        settings=getSharedPreferences("lap-dance",MODE_PRIVATE);
+        english=settings.getBoolean("english",false); light=settings.getBoolean("light",false);
+        state.mode=settings.getInt("map",Workspace.DIAGRAM);
+        try (InputStream axis=getAssets().open("navarra-speedlong.axis");
+             InputStream surface=getAssets().open("navarra-speedlong.surface");
+             InputStream diagram=getAssets().open("navarra-speedlong.diagram")) {
+            navarra=new TrackData.Navarra(axis,surface,diagram);
+        } catch (IOException error) { android.util.Log.e("LapDance","Bundled map could not be loaded",error); }
+        build();
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        build();
+    }
+
+    private String t(String ru,String en) { return english ? en : ru; }
+    private int dp(float n) { return Math.round(n*getResources().getDisplayMetrics().density); }
+    private LinearLayout column() {
+        LinearLayout view=new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+    private LinearLayout row() {
+        LinearLayout view=new LinearLayout(this);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        return view;
+    }
+    private TextView text(String contents,int size,int color,boolean bold) {
+        TextView view=new TextView(this);
+        view.setText(contents); view.setTextSize(size); view.setTextColor(color); view.setIncludeFontPadding(false);
+        if (bold) view.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        return view;
+    }
+    private void singleLine(TextView view) {
+        view.setSingleLine(true); view.setEllipsize(TextUtils.TruncateAt.END);
+    }
+    private GradientDrawable shape(int fill,int radius,int stroke) {
+        GradientDrawable drawable=new GradientDrawable();
+        drawable.setColor(fill); drawable.setCornerRadius(dp(radius));
+        if (stroke!=0) drawable.setStroke(dp(1),stroke);
+        return drawable;
+    }
+    private TextView button(String label,boolean primary,Runnable action) {
+        int fill=primary ? colors.accent : colors.raised;
+        int ink=primary ? colors.accentInk : colors.ink;
+        TextView view=text(label,12,ink,true);
+        singleLine(view); view.setGravity(Gravity.CENTER); view.setMinHeight(dp(40));
+        view.setPadding(dp(11),dp(6),dp(11),dp(6));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(Colors.alpha(ink,42)),shape(fill,30,0),shape(0xffffffff,30,0)));
+        view.setFocusable(true); view.setOnClickListener(ignored -> action.run());
+        return view;
+    }
+    private void add(LinearLayout parent,View view,int top) {
+        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,-2);
+        size.topMargin=dp(top); parent.addView(view,size);
+    }
+    private void inline(LinearLayout parent,View view,int left) {
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);
+        p.leftMargin=dp(left); parent.addView(view,p);
+    }
+    private void equal(LinearLayout parent,View view,int left) {
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-1,1);
+        p.leftMargin=dp(left); parent.addView(view,p);
+    }
+    private void space(LinearLayout parent) { parent.addView(new View(this),new LinearLayout.LayoutParams(0,1,1)); }
+    private LinearLayout card() {
+        LinearLayout panel=column();
+        panel.setPadding(dp(10),dp(9),dp(10),dp(9));
+        panel.setBackground(shape(colors.surface,16,colors.border));
+        return panel;
+    }
+    private ScrollView scroller(LinearLayout content) {
+        ScrollView source=new ScrollView(this);
+        source.setVerticalScrollBarEnabled(false);
+        source.addView(content,new ScrollView.LayoutParams(-1,-2));
+        return source;
+    }
+
+    private void build() {
+        int oldScroll=primaryScroll==null ? 0 : primaryScroll.getScrollY();
+        int oldSecondary=secondaryScroll==null ? 0 : secondaryScroll.getScrollY();
+        MapPlot former=map;
+        state.listeners.clear();
+        boolean wide=getResources().getConfiguration().screenWidthDp>=700;
+        Colors[] choices=light ? Colors.LIGHT : Colors.DARK;
+        int selected=settings.getInt(light ? "lightPalette" : "darkPalette",0);
+        colors=choices[Math.max(0,Math.min(choices.length-1,selected))];
+        numbers=new Numbers(english);
+        getWindow().setStatusBarColor(colors.background);
+        getWindow().setNavigationBarColor(colors.background);
+        LinearLayout root=column();
+        root.setBackgroundColor(colors.background);
+        root.setOnApplyWindowInsetsListener((view,insets) -> {
+            int left,right,top,bottom;
+            if (Build.VERSION.SDK_INT>=30) {
+                Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                left=bars.left; right=bars.right; top=bars.top; bottom=bars.bottom;
+            } else {
+                left=insets.getSystemWindowInsetLeft(); right=insets.getSystemWindowInsetRight();
+                top=insets.getSystemWindowInsetTop(); bottom=insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(left+dp(10),top+dp(4),right+dp(10),bottom+dp(4));
+            return insets;
+        });
+        setContentView(root); root.requestApplyInsets();
+        if (Build.VERSION.SDK_INT>=30) {
+            int lightBars=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            root.post(() -> {
+                WindowInsetsController controller=root.getWindowInsetsController();
+                if (controller!=null) controller.setSystemBarsAppearance(light ? lightBars : 0,lightBars);
+            });
+        } else getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+
+        LinearLayout header=row();
+        header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
+        header.addView(text("Lap Dance",22,colors.ink,true)); space(header);
+        progress=new ProgressBar(this);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(colors.accent));
+        progress.setVisibility(busy ? View.VISIBLE : View.GONE);
+        header.addView(progress,new LinearLayout.LayoutParams(dp(19),dp(19)));
+        inline(header,button(t("Открыть пару","Open two laps"),true,() -> pick(PAIR)),5);
+        TextView gear=button("⚙",false,this::showSettings);
+        gear.setContentDescription(t("Настройки","Settings")); gear.setTextSize(18);
+        inline(header,gear,5); add(root,header,0);
+
+        LinearLayout main=column();
+        add(main,sessionTitle(),9);
+        LinearLayout files=row();
+        equal(files,lapCard(0),0); equal(files,lapCard(1),7); add(main,files,7);
+        for (int j=0;j<2;j++) {
+            LinearLayout metrics=row();
+            for (int i=0;i<3;i++) equal(metrics,metric(i+3*j),i==0?0:6);
+            add(main,metrics,6);
+        }
+        add(main,tools(),7);
+        windowSummary=null;
+        if (state.data!=null) add(main,sectors(),5);
+
+        map=new MapPlot(this,state,colors,english);
+        map.restore(former); map.photo(image); map.selection(selectionMode);
+        state.listeners.add(map);
+        mapCard=card();
+        LinearLayout mapHead=row();
+        mapHead.addView(text(t("Карта траекторий","Driving lines"),16,colors.ink,true)); space(mapHead);
+        mapSelect=button(selectionLabel(),false,this::toggleSelection); mapHead.addView(mapSelect);
+        inline(mapHead,button(t("Вся карта","Fit map"),false,() -> map.fitWhole()),5);
+        add(mapCard,mapHead,0);
+        LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(wide?370:308));
+        mapSize.topMargin=dp(5); mapCard.addView(map,mapSize);
+        mapNote=text("",10,colors.muted,false); add(mapCard,mapNote,5);
+        add(main,mapCard,8);
+
+        overview=new ChartPlot(this,state,colors,english,true); overview.selection(selectionMode);
+        state.listeners.add(overview);
+        LinearLayout compare=card();
+        add(compare,text(t("Сравнение кругов","Lap comparison"),15,colors.ink,true),0);
+        add(compare,overview,5); add(main,compare,8);
+        charts=new ChartPlot(this,state,colors,english,false); charts.selection(selectionMode);
+        state.listeners.add(charts);
+        LinearLayout telemetry=card(), chartHead=row();
+        chartHead.addView(text(t("Телеметрия","Telemetry"),16,colors.ink,true)); space(chartHead);
+        chartSelect=button(selectionLabel(),false,this::toggleSelection); chartHead.addView(chartSelect);
+        add(telemetry,chartHead,0); add(telemetry,charts,5);
+
+        if (wide) {
+            LinearLayout panels=row();
+            panels.setGravity(Gravity.TOP);
+            primaryScroll=scroller(main); secondaryScroll=scroller(telemetry);
+            equal(panels,primaryScroll,0); equal(panels,secondaryScroll,8);
+            LinearLayout.LayoutParams height=new LinearLayout.LayoutParams(-1,0,1);
+            height.topMargin=dp(3); root.addView(panels,height);
+            ScrollView side=secondaryScroll;
+            side.post(() -> side.scrollTo(0,oldSecondary));
+        } else {
+            add(main,telemetry,8);
+            primaryScroll=scroller(main); secondaryScroll=null;
+            root.addView(primaryScroll,new LinearLayout.LayoutParams(-1,0,1));
+        }
+        ScrollView mainScroll=primaryScroll;
+        mainScroll.post(() -> mainScroll.scrollTo(0,oldScroll));
+        state.listeners.add(flags -> updateMetrics((flags & (Workspace.DATA | Workspace.RANGE)) != 0));
+        updateMetrics(true); updateMapMode();
+    }
+
+    private View sessionTitle() {
+        String layout=t("Сравнение кругов iRacing","iRacing lap comparison");
+        Lap lap=laps[0]!=null ? laps[0] : laps[1];
+        if (lap!=null) {
+            String track=lap.track.replace('\\','/'), car=lap.car.replace('\\','/');
+            layout=(track.equalsIgnoreCase("navarra/speedlong") ? "Navarra Speed Circuit" : track.replace("/", " · "))
+                + "  /  " + (car.equalsIgnoreCase("mx5/mx52016") ? "Mazda MX-5 Cup" : car.replace("/", " · "));
+        }
+        TextView title=text(layout,13,colors.muted,true);
+        title.setPadding(dp(3),0,0,0); return title;
+    }
+
+    private View lapCard(int slot) {
+        LinearLayout panel=card(), top=row();
+        Lap lap=laps[slot];
+        int hue=slot==0 ? colors.red : colors.blue;
+        TextView chip=text(slot==0 ? "A" : "B",13,hue,true);
+        chip.setGravity(Gravity.CENTER); chip.setBackground(shape(Colors.mix(colors.surface,hue,.13),30,0));
+        top.addView(chip,new LinearLayout.LayoutParams(dp(24),dp(24)));
+        TextView driver=text(lap==null ? t("Выбрать круг","Choose lap") :
+            lap.driver.isEmpty() ? lap.filename : lap.driver,12,colors.ink,true);
+        singleLine(driver);
+        LinearLayout.LayoutParams width=new LinearLayout.LayoutParams(0,-2,1);
+        width.leftMargin=dp(6); top.addView(driver,width); panel.addView(top);
+        add(panel,text(lap==null ? "BLAP / OLAP" : numbers.lap(lap.duration),lap==null ? 10 : 16,hue,true),5);
+        if (lap!=null) {
+            TextView filename=text((lap.optimal ? "OLAP · " : "BLAP · ") + lap.filename + (lap.ibt==null ? "" : " · IBT"),9,colors.muted,false);
+            singleLine(filename); add(panel,filename,4);
+        }
+        panel.setContentDescription((slot==0?"A: ":"B: ")+driver.getText()+". "+t("Выбрать или заменить круг","Choose or replace lap"));
+        panel.setFocusable(true); panel.setOnClickListener(view -> pick(slot==0 ? FILE_A : FILE_B));
+        return panel;
+    }
+
+    private View metric(int i) {
+        String[] names={t("ПОЗИЦИЯ","DISTANCE"),t("ДЕЛЬТА A − B","TIME DELTA A − B"),t("РАСХОЖДЕНИЕ","LINE DIFFERENCE"),
+            t("СКОРОСТЬ A / B","SPEED A / B"),t("ГАЗ A / B","THROTTLE A / B"),t("ТОРМОЗ A / B","BRAKE A / B")};
+        LinearLayout field=card(); field.setPadding(dp(8),dp(7),dp(6),dp(7));
+        metricNames[i]=text(names[i],8,colors.muted,true); singleLine(metricNames[i]); field.addView(metricNames[i]);
+        readings[i]=text("—",i==3?12:14,i==1?colors.accent:colors.ink,true); singleLine(readings[i]);
+        add(field,readings[i],5);
+        if (i==0) { field.setFocusable(true); field.setOnClickListener(view -> state.togglePin()); }
+        return field;
+    }
+
+    private View tools() {
+        LinearLayout controls=row();
+        mapChoice=button("",false,this::mapMenu); controls.addView(mapChoice);
+        TextView ibt=button("IBT ▾",false,this::ibtMenu);
+        ibt.setContentDescription(t("Подключить IBT","Attach IBT")); inline(controls,ibt,5);
+        if (state.data!=null) {
+            inline(controls,button("A ↔ B",false,this::swap),5);
+            space(controls); inline(controls,button(t("Весь круг","Full lap"),false,this::full),4);
+        }
+        return controls;
+    }
+
+    private View sectors() {
+        LinearLayout layout=column(), chips=row(), summary=row();
+        Comparison data=state.data;
+        for (int i=0;i<data.a.sectors.length;i++) {
+            final Sector a=data.a.sectors[i],b=data.b.sectors[i];
+            inline(chips,button("S"+(i+1)+" "+numbers.signed(a.seconds-b.seconds,2),false,() -> state.window(a.start,a.end,true)),i==0?0:5);
+        }
+        HorizontalScrollView scroll=new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false); scroll.addView(chips); add(layout,scroll,0);
+        windowSummary=text("",12,colors.accent,true);
+        summary.addView(windowSummary); space(summary);
+        inline(summary,button(t("Макс. расхождение","Largest line gap"),false,this::peak),4);
+        add(layout,summary,5); return layout;
+    }
+
+    private void updateMetrics(boolean rangeChanged) {
+        Pair point=state.point;
+        if (point==null) return;
+        metricNames[0].setText(state.pinned ? t("ТОЧКА ЗАКРЕПЛЕНА","POSITION PINNED") : t("ПОЗИЦИЯ","DISTANCE"));
+        readings[0].setText(numbers.value(point.distance,0)+t(" м"," m"));
+        readings[1].setText(numbers.signed(point.gap(),3)+t(" с"," s"));
+        String direction=Math.abs(point.offset())<.05 ? "" : point.offset()>0 ? t(" левее"," left") : t(" правее"," right");
+        readings[2].setText(numbers.value(Math.abs(point.offset()),1)+t(" м"," m")+direction);
+        readings[3].setText(numbers.value(point.speedA,0)+" / "+numbers.value(point.speedB,0)+t(" км/ч"," km/h"));
+        readings[4].setText(numbers.value(point.a.gas*100,0)+" / "+numbers.value(point.b.gas*100,0)+" %");
+        readings[5].setText(numbers.value(point.a.brake*100,0)+" / "+numbers.value(point.b.brake*100,0)+" %");
+        if (rangeChanged && windowSummary!=null) windowSummary.setText((state.section()?t("Отрезок","Section"):t("Круг","Lap"))+"   "+
+                numbers.signed(state.data.at(state.end).gap()-state.data.at(state.start).gap(),3)+t(" с"," s"));
+    }
+
+    private void full() { if (state.data!=null) state.window(0,state.data.length,true); }
+    private void peak() {
+        if (state.data==null) return;
+        double d=state.data.peakOffset;
+        state.window(d-65,d+65,true); state.point(d,true);
+    }
+    private void swap() {
+        if (busy || state.data==null) return;
+        Lap a=laps[0],b=laps[1];
+        submit(() -> prepare(b,a),result -> apply((Prepared)result));
+    }
+
+    private String selectionLabel() { return selectionMode ? t("Выбор ✓","Select ✓") : t("Выбор","Select"); }
+    private void toggleSelection() {
+        selectionMode=!selectionMode; state.cancelPreview();
+        map.selection(selectionMode); charts.selection(selectionMode); overview.selection(selectionMode);
+        mapSelect.setText(selectionLabel()); chartSelect.setText(selectionLabel()); updateMapMode();
+    }
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(new ContextThemeWrapper(this,light ? android.R.style.Theme_Material_Light_Dialog_Alert
+                : android.R.style.Theme_Material_Dialog_Alert));
+    }
+
+    private void showSettings() {
+        String[] items={t("Тёмная тема","Dark theme"),t("Светлая тема","Light theme"),
+            t("Тёмная палитра","Dark palette"),t("Светлая палитра","Light palette"),t("Язык","Language")};
+        dialog().setTitle(t("Настройки","Settings")).setItems(items,(d,which) -> {
+            if (which<2) applyTheme(which==1);
+            else if (which<4) choosePalette(which==3);
+            else dialog().setTitle(t("Язык","Language")).setSingleChoiceItems(new String[]{"Русский","English"},english?1:0,
+                    (language,index) -> { language.dismiss(); english=index==1; settings.edit().putBoolean("english",english).apply(); build(); }).show();
+        }).show();
+    }
+
+    private void applyTheme(boolean value) {
+        light=value; settings.edit().putBoolean("light",value).apply(); build();
+    }
+
+    private void choosePalette(boolean bright) {
+        Colors[] options=bright ? Colors.LIGHT : Colors.DARK;
+        String key=bright ? "lightPalette" : "darkPalette";
+        String[] names=new String[options.length];
+        for (int i=0;i<names.length;i++) names[i]=t(options[i].ru,options[i].en);
+        dialog().setTitle(bright ? t("Светлая палитра","Light palette") : t("Тёмная палитра","Dark palette"))
+                .setSingleChoiceItems(names,settings.getInt(key,0),(d,i) -> {
+                    d.dismiss(); settings.edit().putInt(key,i).apply(); applyTheme(bright);
+                }).show();
+    }
+
+    private void mapMenu() {
+        boolean photo=state.data!=null && state.data.maps.photo!=null;
+        String[] labels=photo ? new String[]{t("Схема","Diagram"),t("Аэрофото Navarra","Navarra aerial photo"),t("Выключить карту","Hide map")} :
+            new String[]{t("Схема","Diagram"),t("Выключить карту","Hide map")};
+        int active=state.activeMode(), choice=photo ? active : active==Workspace.HIDDEN ? 1 : 0;
+        dialog().setTitle(t("Режим карты","Map mode")).setSingleChoiceItems(labels,choice,(d,i) -> {
+            d.dismiss();
+            int mode=photo ? i : i==1 ? Workspace.HIDDEN : Workspace.DIAGRAM;
+            settings.edit().putInt("map",mode).apply(); state.mode(mode); updateMapMode();
+        }).show();
+    }
+
+    private void updateMapMode() {
+        int mode=state.activeMode();
+        mapCard.setVisibility(mode==Workspace.HIDDEN ? View.GONE : View.VISIBLE);
+        mapChoice.setText(mode==Workspace.HIDDEN ? t("Карта выкл. ▾","Map off ▾") :
+            mode==Workspace.PHOTO ? t("Аэрофото ▾","Aerial ▾") : t("Схема ▾","Diagram ▾"));
+        String hint=selectionMode ? t("Проведи от начала до конца участка","Drag from the start to the end of a section") :
+            t("Палец — сдвиг. Два пальца — масштаб и поворот.","Drag to pan. Pinch or twist with two fingers.");
+        if (mode==Workspace.PHOTO) hint += "\nPNOA 2023 · SCNE · CC BY 4.0";
+        else if (state.data!=null && state.data.maps.photo!=null) hint += t(" · Повороты 1–15"," · Turns 1–15");
+        else if (state.data!=null && state.data.maps.closureError/state.data.length>.05) hint += t("\nФорма трассы приблизительная.","\nTrack shape is approximate.");
+        mapNote.setText(hint);
+        if (mode==Workspace.PHOTO) loadPhoto();
+    }
+
+    private void loadPhoto() {
+        if (loadingPhoto || image!=null) return;
+        loadingPhoto=true;
+        worker.execute(() -> {
+            Bitmap bitmap=null;
+            try (InputStream source=getAssets().open("navarra-speedlong.jpg")) {
+                BitmapFactory.Options options=new BitmapFactory.Options();
+                ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
+                options.inSampleSize=manager!=null && manager.getMemoryClass()<160 ? 2 : 1;
+                bitmap=BitmapFactory.decodeStream(source,null,options);
+            } catch (IOException error) { android.util.Log.e("LapDance","Bundled aerial map could not be decoded",error); }
+            Bitmap ready=bitmap;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                loadingPhoto=false; image=ready;
+                if (ready!=null) map.photo(ready);
+                else Toast.makeText(this,t("Аэрофото не загрузилось","Aerial photo could not be loaded"),Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+
+    private void ibtMenu() {
+        if (busy) return;
+        List<String> labels=new ArrayList<>();
+        List<Runnable> actions=new ArrayList<>();
+        for (int i=0;i<laps.length;i++) {
+            int slot=i;
+            Lap lap=laps[i];
+            if (lap==null || lap.optimal) continue;
+            String letter=i==0 ? "A" : "B";
+            labels.add(t("Открыть IBT для ","Open IBT for ")+letter);
+            actions.add(() -> pick(slot==0?IBT_A:IBT_B));
+            if (lap.ibt!=null) {
+                labels.add(t("Убрать IBT у ","Remove IBT from ")+letter);
+                actions.add(() -> { lap.ibt=null; build(); });
+            }
+        }
+        if (actions.isEmpty()) {
+            dialog().setTitle("IBT").setMessage(t("Сначала открой записанный круг BLAP.","Open a recorded BLAP lap first."))
+                .setPositiveButton(android.R.string.ok,null).show();
+            return;
+        }
+        dialog().setTitle(t("Записи IBT","IBT recordings")).setItems(labels.toArray(new String[0]),(d,i) -> actions.get(i).run()).show();
+    }
+
+    private void pick(int request) {
+        if (busy) return;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("*/*");
+        if (request==PAIR) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+        try { startActivityForResult(intent,request); }
+        catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this,t("На устройстве нет системного выбора файлов.","No system document picker is installed."),Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int request,int resultCode,Intent data) {
+        super.onActivityResult(request,resultCode,data);
+        if (resultCode!=RESULT_OK || data==null || busy || request<PAIR || request>IBT_B) return;
+        List<Uri> files=new ArrayList<>();
+        ClipData clip=data.getClipData();
+        if (clip!=null) {
+            for (int i=0;i<clip.getItemCount();i++) {
+                Uri uri=clip.getItemAt(i).getUri();
+                if (uri!=null) files.add(uri);
+            }
+        } else if (data.getData()!=null) files.add(data.getData());
+        int required=request==PAIR?2:1;
+        if (files.size()!=required) {
+            Toast.makeText(this,required==2 ? t("Выбери два круга или открой их по одному в A и B.",
+                    "Select two laps or open them individually in A and B.") : t("Выбери один файл.","Select one file."),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (request==IBT_A || request==IBT_B) {
+            Lap target=laps[request-IBT_A];
+            if (target!=null)
+                submit(() -> readIbt(files.get(0),target), result -> { target.ibt=(IbtLap)result; build(); });
+            return;
+        }
+        Lap a=laps[0],b=laps[1];
+        submit(() -> {
+            Lap first=readLap(files.get(0));
+            if (request==PAIR) return prepare(first,readLap(files.get(1)));
+            return request==FILE_A ? prepare(first,b) : prepare(a,first);
+        },result -> apply((Prepared)result));
+    }
+
+    private String name(Uri uri) {
+        try (Cursor result=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
+            if (result!=null && result.moveToFirst() && !result.isNull(0)) return result.getString(0);
+        }
+        return t("Файл круга","Lap file");
+    }
+
+    private InputStream input(Uri uri) throws IOException {
+        InputStream opened=getContentResolver().openInputStream(uri);
+        if (opened==null) throw new Problem("Couldn't open the file.","Не удалось открыть файл.");
+        return opened;
+    }
+
+    private Lap readLap(Uri uri) throws IOException {
+        try (InputStream stream=input(uri)) { return Lap.read(stream,name(uri)); }
+    }
+
+    private IbtLap readIbt(Uri uri,Lap target) throws IOException {
+        File copy=File.createTempFile("telemetry-",".ibt",getCacheDir());
+        try {
+            try (InputStream in=input(uri); FileOutputStream out=new FileOutputStream(copy)) {
+                byte[] block=new byte[65536];
+                int length;
+                while ((length=in.read(block))!=-1) out.write(block,0,length);
+            }
+            return IbtLap.read(copy,name(uri),target);
+        } finally {
+            if (!copy.delete()) android.util.Log.w("LapDance","Could not remove cached telemetry");
+        }
+    }
+
+    private static final class Prepared {
+        final Lap a,b;
+        final Comparison comparison;
+        Prepared(Lap a,Lap b,Comparison c) { this.a=a; this.b=b; comparison=c; }
+    }
+    private Prepared prepare(Lap a,Lap b) throws IOException {
+        return new Prepared(a,b,a!=null && b!=null ? new Comparison(a,b,navarra) : null);
+    }
+    private void apply(Prepared ready) {
+        laps[0]=ready.a; laps[1]=ready.b; state.load(ready.comparison); build();
+    }
+
+    private interface Job { Object run() throws IOException; }
+    private interface Completed { void run(Object result); }
+    private void submit(Job job,Completed completed) {
+        if (busy) return;
+        busy=true; progress.setVisibility(View.VISIBLE);
+        worker.execute(() -> {
+            try {
+                Object result=job.run();
+                runOnUiThread(() -> { if (!isDestroyed()) { done(); completed.run(result); } });
+            } catch (IOException | SecurityException failure) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    done();
+                    String message;
+                    if (failure instanceof Problem) {
+                        Problem issue=(Problem)failure;
+                        message=t(issue.russian,issue.english);
+                    } else message=t("Не удалось прочитать выбранный файл.","Couldn't read the selected file.");
+                    dialog().setTitle(t("Ошибка загрузки","Import error")).setMessage(message).setPositiveButton(android.R.string.ok,null).show();
+                });
+            }
+        });
+    }
+    private void done() { busy=false; progress.setVisibility(View.GONE); }
+
+    @Override public boolean onKeyDown(int code,KeyEvent event) {
+        if (state.data!=null) {
+            if (code==KeyEvent.KEYCODE_ESCAPE) {
+                if (state.selecting) state.cancelPreview();
+                else if (state.pinned) state.togglePin();
+                return true;
+            }
+            if (code==KeyEvent.KEYCODE_F) { full(); return true; }
+            if (code==KeyEvent.KEYCODE_DPAD_LEFT || code==KeyEvent.KEYCODE_DPAD_RIGHT) {
+                double step=event.isShiftPressed()?20:2;
+                double d=state.cursor+(code==KeyEvent.KEYCODE_DPAD_LEFT?-step:step);
+                if (d<state.start || d>state.end) state.window(state.start+d-state.cursor,state.end+d-state.cursor,false);
+                state.point(d,true); return true;
+            }
+        }
+        return super.onKeyDown(code,event);
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdownNow(); super.onDestroy();
+    }
+}

@@ -2,7 +2,9 @@
 
 Windows-приложение для сравнения двух кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3 с одной конфигурации трассы и с одинаковой разметкой секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.0.0)
+
+Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
 
 ## Круги и управление
 
