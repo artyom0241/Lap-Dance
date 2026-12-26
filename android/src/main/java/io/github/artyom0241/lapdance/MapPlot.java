@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.Path;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
@@ -80,8 +82,13 @@ final class MapPlot extends View implements Workspace.Listener {
         road.reset(); routeA.reset(); routeB.reset();
         if (scene != null) {
             if (scene.left != null) closedRibbon(road,scene.left,scene.right,0,1);
-            line(routeA,scene.routeA,0,1);
-            line(routeB,scene.routeB,0,1);
+            if (state.data.a.hasWorld()) {
+                rallyPath(routeA,state.data.a);
+                if (state.data.b!=null) rallyPath(routeB,state.data.b);
+            } else {
+                line(routeA,scene.routeA,0,1);
+                line(routeB,scene.routeB,0,1);
+            }
         }
         refresh();
     }
@@ -106,9 +113,8 @@ final class MapPlot extends View implements Workspace.Listener {
     void raceFrame(boolean snap) {
         int w=getWidth(),h=getHeight();
         if (following && scene!=null && w>1 && h>1) {
-            double length=state.data.length;
-            Vec a=at(scene.routeA,replay.a.position.distance/length);
-            Vec b=replay.hasReference() ? at(scene.routeB,replay.b.position.distance/length) : a;
+            Vec a=raceWorld(scene.routeA,replay.a.position);
+            Vec b=replay.hasReference() ? raceWorld(scene.routeB,replay.b.position) : a;
             centerX=(a.x+b.x)*.5; centerY=(a.y+b.y)*.5;
             double dx=b.x-a.x, dy=b.y-a.y;
             double wSafe=Math.min(w*.72,Math.max(1,w-50*dp)),hSafe=Math.min(h*.72,Math.max(1,h-50*dp));
@@ -143,6 +149,19 @@ final class MapPlot extends View implements Workspace.Listener {
             double bx = b.x*cos-b.y*sin, by = b.x*sin+b.y*cos;
             left = Math.min(left,Math.min(ax,bx)); right = Math.max(right,Math.max(ax,bx));
             top = Math.min(top,Math.min(ay,by)); bottom = Math.max(bottom,Math.max(ay,by));
+        }
+        if (state.data.a.hasWorld() && !state.section()) {
+            RectF box=new RectF();
+            routeA.computeBounds(box,true);
+            if (state.data.b!=null) {
+                RectF second=new RectF();
+                routeB.computeBounds(second,true);
+                box.union(second);
+            }
+            Matrix rotate=new Matrix();
+            rotate.setRotate((float)Math.toDegrees(rotation));
+            rotate.mapRect(box);
+            left=box.left; right=box.right; top=box.top; bottom=box.bottom;
         }
         double pad = Math.max(14,Math.max(right-left,bottom-top)*.095);
         scale = Math.min((getWidth()-16*dp)/(right-left+2*pad), (getHeight()-16*dp)/(bottom-top+2*pad));
@@ -181,6 +200,19 @@ final class MapPlot extends View implements Workspace.Listener {
         path.moveTo(start.x,start.y);
         for (int i = (int)Math.floor(from*n)+1; i < Math.ceil(to*n); i++) path.lineTo(points[i].x,points[i].y);
         path.lineTo(end.x,end.y);
+    }
+
+    private static void rallyPath(Path path,Lap lap) {
+        Sample previous=lap.samples[0];
+        path.moveTo((float)previous.x,(float)previous.y);
+        for (int i=1;i<lap.samples.length;i++) {
+            Sample next=lap.samples[i];
+            boolean last=i==lap.samples.length-1;
+            if (!last && !next.jump && !lap.samples[i+1].jump && next.distance-previous.distance<.8) continue;
+            if (next.jump) path.moveTo((float)next.x,(float)next.y);
+            else path.lineTo((float)next.x,(float)next.y);
+            previous=next;
+        }
     }
 
     private static void closedRibbon(Path p,Vec[] left,Vec[] right,double from,double to) {
@@ -242,7 +274,7 @@ final class MapPlot extends View implements Workspace.Listener {
         if (!linesOnly && scene.left != null) {
             fill(colors.light ? Colors.mix(colors.plot,colors.ink,.25) : 0xffe9e9ef);
             canvas.drawPath(road,pen);
-        } else if (!linesOnly) {
+        } else if (!linesOnly && !state.data.a.hasWorld()) {
             Path center = new Path();
             line(center,scene.center,0,1);
             stroke(Colors.mix(colors.plot,colors.muted,.28),8.5*dp/scale);
@@ -299,8 +331,8 @@ final class MapPlot extends View implements Workspace.Listener {
         }
         if (scene == null) return;
         if (replay!=null) {
-            raceMarker(c,scene.routeA,replay.a.position.distance,colors.red,"A",-1);
-            if (replay.hasReference()) raceMarker(c,scene.routeB,replay.b.position.distance,colors.blue,"B",1);
+            raceMarker(c,scene.routeA,replay.a.position,colors.red,"A",-1);
+            if (replay.hasReference()) raceMarker(c,scene.routeB,replay.b.position,colors.blue,"B",1);
             return;
         }
         if (state.selecting) {
@@ -313,8 +345,12 @@ final class MapPlot extends View implements Workspace.Listener {
         if (scene.routeB!=null) marker(c,scene.routeB,colorB());
     }
 
-    private void raceMarker(Canvas c,Vec[] route,double distance,int color,String letter,int side) {
-        Vec dot=screen(at(route,distance/state.data.length));
+    private Vec raceWorld(Vec[] route,Sample sample) {
+        return state.data.a.hasWorld() ? new Vec(sample.x,sample.y) : at(route,sample.distance/state.data.length);
+    }
+
+    private void raceMarker(Canvas c,Vec[] route,Sample point,int color,String letter,int side) {
+        Vec dot=screen(raceWorld(route,point));
         float x=dot.x+side*13*dp, y=dot.y-15*dp, r=(side<0 ? 6 : 4)*dp;
         stroke(color,1.5*dp); c.drawLine(dot.x,dot.y,x,y,pen);
         fill(colors.plot); c.drawCircle(dot.x,dot.y,r+dp,pen);

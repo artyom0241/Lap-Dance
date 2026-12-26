@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -7,7 +8,7 @@ namespace LapDance
 {
     internal sealed class ChartView : CachedPlot
     {
-        private enum Channel { Speed, Throttle, Brake, Gear, Rpm, Steering, LineDifference, TimeDelta }
+        private enum Channel { Speed, Throttle, Brake, Gear, Rpm, Steering, Handbrake, LineDifference, TimeDelta }
 
         private struct Band
         {
@@ -23,7 +24,7 @@ namespace LapDance
             }
         }
 
-        private static readonly Channel[] Driving = { Channel.Speed, Channel.Throttle, Channel.Brake, Channel.Gear, Channel.Rpm, Channel.Steering };
+        private static readonly Channel[] Driving = { Channel.Speed, Channel.Throttle, Channel.Brake, Channel.Gear, Channel.Rpm, Channel.Steering, Channel.Handbrake };
         private static readonly Channel[] ComparisonChannels = { Channel.LineDifference, Channel.TimeDelta };
         private readonly Session session;
         private readonly bool overview;
@@ -66,7 +67,9 @@ namespace LapDance
                 return;
             }
             int missing = 0, lastAvailable = 0;
-            for (int i = 0; i < channels.Length; i++)
+            bool handbrake = data.A.IsRally || data.A.Has(Signal.Handbrake) || (data.B != null && data.B.Has(Signal.Handbrake));
+            int count = channels.Length - (!overview && !handbrake ? 1 : 0);
+            for (int i = 0; i < count; i++)
             {
                 if (IsMissing(channels[i], data)) missing++;
                 else lastAvailable = i;
@@ -74,12 +77,12 @@ namespace LapDance
             bool compact = overview && Height < 120;
             int emptyHeight = 29, axisHeight = compact ? 9 : 13, overviewGap = overview ? (compact ? 8 : 13) : 0;
             int usable = Math.Max(1, Height - axisHeight - overviewGap - 6);
-            int bandHeight = Math.Max(1, (usable - missing * emptyHeight) / (channels.Length - missing));
+            int bandHeight = Math.Max(1, (usable - missing * emptyHeight) / Math.Max(1, count - missing));
             int top = 3;
             using (Font heading = Theme.Font(8.3f, true))
             using (Font tickFont = Theme.Font(7.5f))
             {
-                for (int i = 0; i < channels.Length; i++)
+                for (int i = 0; i < count; i++)
                 {
                     Channel channel = channels[i];
                     bool noData = IsMissing(channel, data);
@@ -93,10 +96,10 @@ namespace LapDance
                     double step = data.Step;
                     int first = Math.Max(0, (int)Math.Floor(band.Start / step));
                     int last = Math.Min(data.Points.Length - 1, (int)Math.Ceiling(band.End / step));
-                    Theme.TextAt(g, Title(channel), heading, Theme.Text, band.Plot.Left, top);
+                    Theme.TextAt(g, Title(channel, data.A.IsRally), heading, Theme.Text, band.Plot.Left, top);
                     if (noData)
                     {
-                        string hint = Ui.T("Из записи .ibt", "From an .ibt recording");
+                        string hint = data.A.IsRally ? Ui.T("Из лога NGP", "From an NGP log") : Ui.T("Из записи .ibt", "From an .ibt recording");
                         Theme.TextAt(g, hint, tickFont, Theme.Muted, band.Plot.Right - g.MeasureString(hint, tickFont).Width, top + 1);
                         using (Pen divider = new Pen(Theme.Grid)) g.DrawLine(divider, band.Plot.Left, top + height - 5, band.Plot.Right, top + height - 5);
                     }
@@ -117,19 +120,14 @@ namespace LapDance
 
         private static bool IsMissing(Channel channel, Comparison data)
         {
-            if (channel != Channel.Rpm && channel != Channel.Steering) return false;
-            bool rpm = channel == Channel.Rpm;
-            return !HasChannel(data.A, rpm) && !HasChannel(data.B, rpm);
-        }
-
-        private static bool HasChannel(Lap lap, bool rpm)
-        {
-            return lap != null && lap.Telemetry != null && (rpm ? lap.Telemetry.HasRpm : lap.Telemetry.HasSteering);
+            if (channel == Channel.LineDifference || channel == Channel.TimeDelta) return false;
+            Signal signal = (Signal)channel;
+            return !data.A.Has(signal) && (data.B == null || !data.B.Has(signal));
         }
 
         private double SetScale(ref Band band, int first, int last)
         {
-            if (band.Channel == Channel.Brake || band.Channel == Channel.Throttle) { band.Min = 0; band.Max = 100; return 25; }
+            if (band.Channel == Channel.Brake || band.Channel == Channel.Throttle || band.Channel == Channel.Handbrake) { band.Min = 0; band.Max = 100; return 25; }
             bool zero = band.Channel == Channel.LineDifference || band.Channel == Channel.TimeDelta || band.Channel == Channel.Steering;
             double low = zero ? 0 : double.PositiveInfinity, high = zero ? 0 : double.NegativeInfinity;
             for (int i = first; i <= last; i++)
@@ -193,18 +191,25 @@ namespace LapDance
         private void DrawTrace(Graphics g, Band band, int first, int last, bool isA)
         {
             PairPoint[] points = session.Data.Points;
-            if (double.IsNaN(Value(points[first], band.Channel, isA))) return;
             bool gear = band.Channel == Channel.Gear;
-            PointF[] path = new PointF[(last - first) * (gear ? 2 : 1) + 1];
-            int next = 0;
-            for (int i = first; i <= last; i++)
+            List<PointF> path = new List<PointF>();
+            using (Pen pen = Theme.TrackPen(isA ? Theme.Red : Theme.Blue, 1.45f))
             {
-                float x = band.X(points[i].Distance);
-                if (gear && next > 0) { path[next] = new PointF(x, path[next - 1].Y); next++; }
-                path[next++] = new PointF(x, band.Y(Value(points[i], band.Channel, isA)));
+                for (int i = first; i <= last; i++)
+                {
+                    double value = Value(points[i], band.Channel, isA);
+                    if (double.IsNaN(value))
+                    {
+                        if (path.Count > 1) g.DrawLines(pen, path.ToArray());
+                        path.Clear();
+                        continue;
+                    }
+                    float x = band.X(points[i].Distance);
+                    if (gear && path.Count > 0) path.Add(new PointF(x, path[path.Count - 1].Y));
+                    path.Add(new PointF(x, band.Y(value)));
+                }
+                if (path.Count > 1) g.DrawLines(pen, path.ToArray());
             }
-            if (path.Length > 1)
-                using (Pen pen = Theme.TrackPen(isA ? Theme.Red : Theme.Blue, 1.45f)) g.DrawLines(pen, path);
         }
 
         private static void DrawDistance(Graphics g, Band band, Font font, int padding)
@@ -309,21 +314,15 @@ namespace LapDance
         {
             if (!isA && !session.Data.HasReference) return double.NaN;
             Sample sample = isA ? point.A : point.B;
-            switch (channel)
-            {
-                case Channel.Speed: return isA ? point.SpeedA : point.SpeedB;
-                case Channel.Throttle: return sample.Gas * 100;
-                case Channel.Brake: return sample.Brake * 100;
-                case Channel.Gear: return sample.Gear;
-                case Channel.LineDifference: return isA ? point.Offset : 0;
-                case Channel.TimeDelta: return isA ? point.Gap : 0;
-                default:
-                    Lap lap = isA ? session.Data.A : session.Data.B;
-                    return lap.Telemetry == null ? double.NaN : lap.Telemetry.At(sample.Time, channel == Channel.Rpm);
-            }
+            if (channel == Channel.LineDifference) return isA ? point.Offset : double.IsNaN(point.Offset) ? double.NaN : 0;
+            if (channel == Channel.TimeDelta) return isA ? point.Gap : double.IsNaN(point.Gap) ? double.NaN : 0;
+            Lap lap = isA ? session.Data.A : session.Data.B;
+            double value = lap.SignalAt(sample, (Signal)channel, isA ? point.SpeedA : point.SpeedB);
+            if (channel == Channel.Throttle || channel == Channel.Brake || channel == Channel.Handbrake || (lap.IsRally && channel == Channel.Steering)) value *= 100;
+            return value;
         }
 
-        private static string Title(Channel channel)
+        private static string Title(Channel channel, bool rally)
         {
             switch (channel)
             {
@@ -332,9 +331,10 @@ namespace LapDance
                 case Channel.Brake: return Ui.T("Тормоз, %", "Brake, %");
                 case Channel.Gear: return Ui.T("Передача", "Gear");
                 case Channel.Rpm: return Ui.T("Обороты двигателя, об/мин", "Engine speed, RPM");
-                case Channel.Steering: return Ui.T("Угол руля, °", "Steering wheel angle, °");
+                case Channel.Steering: return rally ? Ui.T("Руль, %", "Steering, %") : Ui.T("Угол руля, °", "Steering wheel angle, °");
+                case Channel.Handbrake: return Ui.T("Ручник, %", "Handbrake, %");
                 case Channel.LineDifference: return Ui.T("Расхождение A − B, м", "Line difference A − B, m");
-                default: return Ui.T("Дельта A − B за круг, с", "Full lap delta A − B, s");
+                default: return rally ? Ui.T("Дельта A − B, с · оценка", "Time delta A − B, s · estimated") : Ui.T("Дельта A − B за круг, с", "Full lap delta A − B, s");
             }
         }
 

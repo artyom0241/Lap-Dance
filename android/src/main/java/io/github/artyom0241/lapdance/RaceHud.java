@@ -10,13 +10,15 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.View;
 
+import static io.github.artyom0241.lapdance.LapData.Signal;
+
 final class RaceHud extends View {
     private final RaceReplay.Car car;
     private final Colors colors;
     private final Numbers numbers;
     private final boolean english;
     private final String slot,driver;
-    private final int accent,throttle;
+    private final int accent,throttle,handbrake;
     private final float dp;
     private final TextPaint pen=new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Path line=new Path();
@@ -29,6 +31,7 @@ final class RaceHud extends View {
         dp=getResources().getDisplayMetrics().density;
         numbers=new Numbers(english);
         throttle=colors.light ? 0xff137b2d : 0xff66dd60;
+        handbrake=colors.light ? 0xff7300a7 : 0xffdda0dd;
         setContentDescription(slot+" · "+driver+" · "+t("Инпуты","Inputs"));
     }
 
@@ -42,7 +45,9 @@ final class RaceHud extends View {
 
     @Override protected void onDraw(Canvas c) {
         float width=getWidth(),height=getHeight(),pad=9*dp;
-        float column=(width-2*pad)/3;
+        boolean manual=car.lap.has(Signal.HANDBRAKE);
+        int last=car.count-1;
+        float column=(width-2*pad)/(manual ? 4 : 3);
         pen.setColor(colors.surface); pen.setStyle(Paint.Style.FILL);
         c.drawRoundRect(0,0,width,height,14*dp,14*dp,pen);
         pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(dp); pen.setColor(colors.border);
@@ -51,25 +56,29 @@ final class RaceHud extends View {
         c.drawRoundRect(pad,10*dp,pad+16*dp,26*dp,5*dp,5*dp,pen);
         label(c,slot,pad+4*dp,22*dp,13*dp,10,colors.light ? 0xffffffff : 0xff0f1218,true);
         label(c,driver,pad+22*dp,22*dp,width-2*pad-22*dp,12,colors.ink,true);
-        String gear=car.position.gear==0 ? "N" : Integer.toString(car.position.gear);
+        String gear=car.gear==0 ? "N" : numbers.value(car.gear,0);
         String speed="≈"+numbers.value(car.speed,0)+t(" км/ч"," km/h")+"  ·  "+gear;
         String rpm=Double.isFinite(car.rpm) ? numbers.value(car.rpm,0)+t(" об/мин"," rpm") :
-            (car.finished() ? t("Финиш","Finished") : "");
-        if (car.finished() && Double.isFinite(car.rpm)) speed+=t(" · финиш"," · finished");
+            (car.finished() ? car.lap.rally() ? t("Конец записи","End of recording") : t("Финиш","Finished") : "");
+        if (car.finished() && Double.isFinite(car.rpm)) speed+=car.lap.rally() ? t(" · конец записи"," · end of recording") : t(" · финиш"," · finished");
         label(c,speed,pad,42*dp,width-2*pad,10.5f,colors.muted,true);
         label(c,rpm,pad,56*dp,width-2*pad,10,colors.muted,false);
 
         label(c,t("Газ","Gas"),pad,71*dp,column,9,throttle,true);
         label(c,t("Тормоз","Brake"),pad+column,71*dp,column,9,colors.red,true);
         label(c,t("Руль","Steer"),pad+2*column,71*dp,column,9,colors.muted,true);
-        label(c,numbers.value(car.position.gas*100,0)+"%",pad,84*dp,column,10,throttle,true);
-        label(c,numbers.value(car.position.brake*100,0)+"%",pad+column,84*dp,column,10,colors.red,true);
-        String wheel=car.hasWheel() ? numbers.value(car.steering,0)+"°" : "IBT";
+        label(c,percent(car.gas[last]),pad,84*dp,column,10,throttle,true);
+        label(c,percent(car.brake[last]),pad+column,84*dp,column,10,colors.red,true);
+        String wheel=car.lap.rally() ? percent(car.steering) : Double.isNaN(car.steering) ? "IBT" : numbers.value(car.steering,0)+"°";
         label(c,wheel,pad+2*column,84*dp,column,10,colors.muted,true);
 
+        if (manual) {
+            label(c,t("Ручник","Handbrake"),pad+3*column,71*dp,column,9,handbrake,true);
+            label(c,percent(car.handbrake[last]),pad+3*column,84*dp,column,10,handbrake,true);
+        }
         plot.set(pad+19*dp,91*dp,width-pad,Math.max(92*dp,height-21*dp));
-        meter(c,pad,0,car.position.gas,throttle);
-        meter(c,pad+6*dp,0,car.position.brake,colors.red);
+        meter(c,pad,0,car.gas[last],throttle);
+        meter(c,pad+6*dp,0,car.brake[last],colors.red);
         if (car.hasWheel()) meter(c,pad+12*dp,.5,car.wheel[car.count-1],colors.muted);
         pen.setColor(colors.plot); c.drawRect(plot,pen);
         pen.setColor(colors.grid); pen.setStrokeWidth(dp);
@@ -82,13 +91,17 @@ final class RaceHud extends View {
         trace(c,car.gas,throttle);
         trace(c,car.brake,colors.red);
         if (car.hasWheel()) trace(c,car.wheel,colors.muted);
+        if (manual) trace(c,car.handbrake,handbrake);
         label(c,t("−4 с","−4 s"),plot.left,height-7*dp,width/2,9,colors.muted,false);
         String now=t("Сейчас","Now");
         float size=pen.measureText(now);
         label(c,now,plot.right-size,height-7*dp,size+dp,9,colors.muted,false);
     }
 
+    private String percent(double value) { return Double.isNaN(value) ? "—" : numbers.value(value*100,0)+"%"; }
+
     private void meter(Canvas c,float x,double zero,double value,int color) {
+        if (Double.isNaN(value)) return;
         float end=plot.bottom-(float)value*plot.height(), baseline=plot.bottom-(float)zero*plot.height();
         pen.setColor(Colors.mix(colors.plot,color,.22));
         c.drawRect(x,plot.top,x+4*dp,plot.bottom,pen);
@@ -99,15 +112,19 @@ final class RaceHud extends View {
     private void trace(Canvas c,double[] values,int color) {
         float width=(float)(plot.width()*car.historyWidth), x=plot.right, y=plot.bottom;
         line.reset();
+        boolean connected=false;
         for (int i=0; i<car.count; i++) {
+            if (Double.isNaN(values[i])) { connected=false; continue; }
             x=car.count>1 ? plot.right-width+width*i/(car.count-1) : plot.right;
             y=plot.bottom-(float)values[i]*plot.height();
-            if (i==0) line.moveTo(x,y);
+            if (!connected) line.moveTo(x,y);
             else line.lineTo(x,y);
+            connected=true;
         }
         pen.setColor(color); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(1.3f*dp);
         pen.setStrokeJoin(Paint.Join.ROUND);
         if (car.count>1) c.drawPath(line,pen);
-        pen.setStyle(Paint.Style.FILL); c.drawCircle(x,y,1.7f*dp,pen);
+        pen.setStyle(Paint.Style.FILL);
+        if (connected) c.drawCircle(x,y,1.7f*dp,pen);
     }
 }

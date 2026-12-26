@@ -184,7 +184,7 @@ namespace LapDance
             play.Glyph = replay.Playing ? Glyph.Pause : Glyph.Play;
             rate.Text = Rates[speed].ToString("0.#", CultureInfo.InvariantCulture) + "×";
             string clock = RaceTime(replay.Elapsed) + " / " + RaceTime(replay.Duration);
-            timing.Text = replay.HasReference ? clock + "     ·     Δ A − B   " + Values.Signed(replay.Gap, 2) + Ui.T(" с", " s") : clock;
+            timing.Text = replay.A.Lap.IsRally ? "≈ " + clock : replay.HasReference && !replay.A.Lap.HasWorld ? clock + "     ·     Δ A − B   " + Values.Signed(replay.Gap, 2) + Ui.T(" с", " s") : clock;
         }
 
         private static string RaceTime(double seconds)
@@ -237,7 +237,7 @@ namespace LapDance
     {
         private readonly RaceReplay.Car car;
         private readonly string slot, driver;
-        private readonly Color accent, throttle, brake, wheel;
+        private readonly Color accent, throttle, brake, wheel, handbrake;
         private readonly Font nameFont = Theme.Font(11, true), bodyFont = Theme.Font(9, true), noteFont = Theme.Font(8);
         private readonly PointF[] points = new PointF[RaceReplay.Car.HistorySteps + 1];
         private readonly StringFormat trimmed = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
@@ -249,6 +249,7 @@ namespace LapDance
             throttle = Theme.IsLight ? Color.FromArgb(19, 123, 45) : Color.FromArgb(102, 221, 96);
             brake = Theme.Red;
             wheel = Theme.Muted;
+            handbrake = Theme.IsLight ? Color.DarkViolet : Color.Plum;
             Dock = DockStyle.Fill;
             AccessibleName = slot + " · " + driver + " · " + Ui.T("Инпуты", "Inputs");
             BackColor = Theme.Surface;
@@ -267,24 +268,27 @@ namespace LapDance
                 g.DrawString(slot + "  " + driver, nameFont, ink, new RectangleF(2 * pad, 10 * scale, Math.Max(0, Width - 3 * pad), 25 * scale), trimmed);
 
             string speed = "≈ " + Math.Round(car.Speed) + Ui.T(" км/ч", " km/h");
-            string gear = car.Position.Gear == 0 ? "N" : car.Position.Gear.ToString();
+            string gear = car.Gear == 0 ? "N" : Values.Number(car.Gear, 0);
             string engine = double.IsNaN(car.Rpm) ? "" : "  ·  " + Math.Round(car.Rpm) + Ui.T(" об/мин", " rpm");
-            string finished = car.Finished ? Ui.T("  ·  финиш", "  ·  finished") : "";
+            string finished = car.Finished ? (car.Lap.IsRally ? Ui.T("  ·  конец записи", "  ·  end of recording") : Ui.T("  ·  финиш", "  ·  finished")) : "";
             using (SolidBrush ink = new SolidBrush(Theme.Muted))
                 g.DrawString(speed + "  ·  " + gear + engine + finished, noteFont, ink,
                     new RectangleF(pad, 36 * scale, Math.Max(0, Width - 2 * pad), 20 * scale), trimmed);
 
             float legend = 57 * scale;
-            Theme.TextAt(g, Ui.T("Газ ", "Throttle ") + Math.Round(car.Position.Gas * 100) + "%", bodyFont, throttle, pad, legend);
-            Theme.TextAt(g, Ui.T("Тормоз ", "Brake ") + Math.Round(car.Position.Brake * 100) + "%", bodyFont, brake, Width * .34f, legend);
-            string direction = car.HasWheel ? Math.Round(car.Steering) + "°" : "IBT";
-            Theme.TextAt(g, Ui.T("Руль ", "Steer ") + direction, bodyFont, wheel, Width * .67f, legend);
+            int current = car.Count - 1;
+            bool manual = car.Lap.Has(Signal.Handbrake);
+            Theme.TextAt(g, Ui.T("Газ ", "Throttle ") + Percent(car.Gas[current]), bodyFont, throttle, pad, legend);
+            Theme.TextAt(g, Ui.T("Тормоз ", "Brake ") + Percent(car.Brake[current]), bodyFont, brake, Width * .29f, legend);
+            string direction = car.Lap.IsRally ? Percent(car.Steering) : double.IsNaN(car.Steering) ? "IBT" : Values.Number(car.Steering, 0) + "°";
+            Theme.TextAt(g, Ui.T("Руль ", "Steer ") + direction, bodyFont, wheel, Width * (manual ? .53f : .67f), legend);
+            if (manual) Theme.TextAt(g, Ui.T("Ручник ", "Handbrake ") + Percent(car.Handbrake[current]), bodyFont, handbrake, Width * .74f, legend);
 
             float meterWidth = 20 * scale;
             RectangleF box = new RectangleF(pad + meterWidth, 80 * scale, Math.Max(1, Width - 2 * pad - meterWidth),
                 Math.Max(1, Height - 108 * scale));
-            Meter(g, pad, box, scale, 0, car.Position.Gas, throttle);
-            Meter(g, pad + 6 * scale, box, scale, 0, car.Position.Brake, brake);
+            Meter(g, pad, box, scale, 0, car.Gas[current], throttle);
+            Meter(g, pad + 6 * scale, box, scale, 0, car.Brake[current], brake);
             if (car.HasWheel)
                 Meter(g, pad + 12 * scale, box, scale, .5, car.Wheel[car.Count - 1], wheel);
             using (SolidBrush background = new SolidBrush(Theme.Plot)) g.FillRectangle(background, box);
@@ -301,13 +305,17 @@ namespace LapDance
             Trace(g, box, car.Gas, throttle, scale);
             Trace(g, box, car.Brake, brake, scale);
             if (car.HasWheel) Trace(g, box, car.Wheel, wheel, scale);
+            if (manual) Trace(g, box, car.Handbrake, handbrake, scale);
             Theme.TextAt(g, Ui.T("−4 с", "−4 s"), noteFont, Theme.Muted, box.Left, box.Bottom + 4 * scale);
             string now = Ui.T("Сейчас", "Now");
             Theme.TextAt(g, now, noteFont, Theme.Muted, box.Right - g.MeasureString(now, noteFont).Width, box.Bottom + 4 * scale);
         }
 
+        private static string Percent(double value) { return double.IsNaN(value) ? "—" : Values.Number(value * 100, 0) + "%"; }
+
         private static void Meter(Graphics g, float x, RectangleF plot, float scale, double zero, double value, Color color)
         {
+            if (double.IsNaN(value)) return;
             float end = plot.Bottom - (float)value * plot.Height;
             float baseline = plot.Bottom - (float)zero * plot.Height;
             using (SolidBrush track = new SolidBrush(Theme.Mix(Theme.Plot, color, .22)))
@@ -328,15 +336,14 @@ namespace LapDance
             }
             using (Pen trace = Theme.TrackPen(color, 1.4f * scale))
             {
-                if (car.Count == points.Length) g.DrawLines(trace, points);
-                else if (car.Count > 1)
+                using (GraphicsPath line = new GraphicsPath())
                 {
-                    using (GraphicsPath line = new GraphicsPath())
-                    {
-                        for (int i = 1; i < car.Count; i++) line.AddLine(points[i - 1], points[i]);
-                        g.DrawPath(trace, line);
-                    }
+                    for (int i = 1; i < car.Count; i++)
+                        if (!double.IsNaN(values[i - 1]) && !double.IsNaN(values[i])) line.AddLine(points[i - 1], points[i]);
+                        else line.StartFigure();
+                    g.DrawPath(trace, line);
                 }
+                if (double.IsNaN(values[car.Count - 1])) return;
                 PointF end = points[car.Count - 1];
                 using (SolidBrush fill = new SolidBrush(color))
                     g.FillEllipse(fill, end.X - 2 * scale, end.Y - 2 * scale, 4 * scale, 4 * scale);

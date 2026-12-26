@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
-[assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
+[assembly: System.Reflection.AssemblyDescription("Sim racing telemetry and replay analysis")]
 [assembly: System.Reflection.AssemblyVersion("1.7.1.0")]
 
 namespace LapDance
@@ -52,7 +52,7 @@ namespace LapDance
             preferences = new Preferences(persistent);
             Ui.English = preferences.English;
             Theme.Apply(preferences.Light, preferences.CurrentPalette);
-            Text = "Lap Dance · iRacing";
+            Text = "Lap Dance";
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
             Font = Theme.Font(9);
@@ -238,7 +238,7 @@ namespace LapDance
             title.BackColor = Color.Transparent;
             title.TextAlign = ContentAlignment.MiddleLeft;
             header.Controls.Add(title, 0, 0);
-            trackTitle = Caption("iRacing", 11, Theme.Muted, true);
+            trackTitle = Caption(Ui.T("Анализ заездов", "Run analysis"), 11, Theme.Muted, true);
             trackTitle.BackColor = Color.Transparent;
             trackTitle.TextAlign = ContentAlignment.MiddleLeft;
             header.Controls.Add(trackTitle, 1, 0);
@@ -524,13 +524,15 @@ namespace LapDance
             {
                 int slot = i;
                 Lap lap = laps[slot];
-                if (lap == null) continue;
+                if (lap == null || !lap.HasAuxiliaryTelemetry) continue;
                 string label = slot == 0 ? "A" : "B";
-                string open = HasReference ? Ui.T("Открыть IBT для ", "Open IBT for ") + label : Ui.T("Открыть IBT", "Open IBT");
-                menu.Items.Add(MenuItem(open, lap.Telemetry != null, !lap.Optimal, delegate { SelectTelemetry(slot); }));
-                if (lap.Telemetry != null)
-                    menu.Items.Add(MenuItem(HasReference ? Ui.T("Убрать IBT у ", "Remove IBT from ") + label : Ui.T("Убрать IBT", "Remove IBT"), false, true,
-                        delegate { lap.Telemetry = null; session.RefreshTelemetry(); RefreshLaps(); }));
+                string format = lap.IsRally ? "NGP" : "IBT";
+                string suffix = HasReference ? " · " + label : "";
+                string open = Ui.T("Открыть ", "Open ") + format + suffix;
+                menu.Items.Add(MenuItem(open, lap.TelemetryFile != null, !lap.Optimal, delegate { SelectTelemetry(slot); }));
+                if (lap.TelemetryFile != null)
+                    menu.Items.Add(MenuItem(Ui.T("Убрать ", "Remove ") + format + suffix, false, true,
+                        delegate { lap.Telemetry = null; lap.Ngp = null; session.RefreshTelemetry(); RefreshLaps(); }));
             }
             menu.Show(telemetryFiles, 0, telemetryFiles.Height);
         }
@@ -538,13 +540,14 @@ namespace LapDance
         private async void SelectTelemetry(int slot)
         {
             Lap target = laps[slot];
-            if (target == null || target.Optimal || readingTelemetry) return;
+            if (target == null || target.Optimal || !target.HasAuxiliaryTelemetry || readingTelemetry) return;
             string file;
             using (OpenFileDialog picker = new OpenFileDialog {
-                Filter = Ui.T("Запись телеметрии iRacing", "iRacing telemetry recording") + " (*.ibt)|*.ibt",
-                Title = Ui.T("Выбери запись с тем же кругом", "Choose a recording of the same lap"),
+                Filter = target.IsRally ? Ui.T("Текстовый лог NGP", "NGP text log") + " (*.tsv;*.txt;*.csv)|*.tsv;*.txt;*.csv" :
+                    Ui.T("Запись телеметрии iRacing", "iRacing telemetry recording") + " (*.ibt)|*.ibt",
+                Title = Ui.T("Выбери запись того же заезда", "Choose a recording of the same run"),
                 RestoreDirectory = true, CheckFileExists = true,
-                InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "telemetry")
+                InitialDirectory = target.IsRally ? directory : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "telemetry")
             })
             {
                 if (picker.ShowDialog(this) != DialogResult.OK) return;
@@ -554,10 +557,11 @@ namespace LapDance
             RefreshTelemetryButton();
             try
             {
-                IbtLap telemetry = await Task.Run(delegate { return IbtLap.Read(file, target); });
+                object telemetry = await Task.Run(delegate { return target.IsRally ? (object)NgpTelemetry.Read(file, target) : IbtLap.Read(file, target); });
                 if (!IsDisposed && Array.IndexOf(laps, target) >= 0)
                 {
-                    target.Telemetry = telemetry;
+                    target.Telemetry = telemetry as IbtLap;
+                    target.Ngp = telemetry as NgpTelemetry;
                     session.RefreshTelemetry();
                     RefreshLaps();
                 }
@@ -566,7 +570,7 @@ namespace LapDance
             {
                 if (!(error is IOException || error is UnauthorizedAccessException || error is InvalidDataException)) throw;
                 if (!IsDisposed)
-                    MessageBox.Show(this, error.Message, Ui.T("Не удалось открыть IBT", "Couldn't open IBT"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, error.Message, Ui.T("Не удалось открыть телеметрию", "Couldn't open telemetry"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             finally
             {
@@ -577,8 +581,10 @@ namespace LapDance
 
         private void RefreshTelemetryButton()
         {
-            telemetryFiles.Enabled = !readingTelemetry && Array.Exists(laps, lap => lap != null && !lap.Optimal);
-            telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение IBT…", "Reading IBT…") : Ui.T("Данные IBT ▾", "IBT data ▾");
+            telemetryFiles.Enabled = !readingTelemetry && Array.Exists(laps, lap => lap != null && !lap.Optimal && lap.HasAuxiliaryTelemetry);
+            bool rally = laps[0] != null && laps[0].IsRally;
+            telemetryFiles.Visible = laps[0] == null || laps[0].HasAuxiliaryTelemetry;
+            telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение…", "Reading…") : rally ? Ui.T("Лог NGP ▾", "NGP log ▾") : Ui.T("Данные IBT ▾", "IBT data ▾");
             race.Enabled = !readingTelemetry && session.Data != null;
         }
 
@@ -611,8 +617,11 @@ namespace LapDance
         private OpenFileDialog Dialog(bool multiple)
         {
             return new OpenFileDialog {
-                Filter = Ui.T("Круги iRacing", "iRacing laps") + " (*.blap;*.olap)|*.blap;*.olap", Multiselect = multiple,
-                Title = multiple ? Ui.T("Выбери один или два круга iRacing", "Choose one or two iRacing laps") : Ui.T("Выбери круг iRacing", "Choose an iRacing lap"),
+                Filter = Ui.T("Заезды", "Runs") + " (*.blap;*.olap;*.rpl;*.acreplay;*.raf)|*.blap;*.olap;*.rpl;*.acreplay;*.raf|" +
+                    "Assetto Corsa (*.acreplay)|*.acreplay|Live for Speed (*.raf)|*.raf|" +
+                    Ui.T("Реплеи RBR RSF", "RBR RSF replays") + " (*.rpl)|*.rpl|" +
+                    Ui.T("Круги iRacing", "iRacing laps") + " (*.blap;*.olap)|*.blap;*.olap", Multiselect = multiple,
+                Title = multiple ? Ui.T("Выбери один или два заезда", "Choose one or two runs") : Ui.T("Выбери заезд", "Choose a run"),
                 InitialDirectory = Directory.Exists(directory) ? directory : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 RestoreDirectory = true, CheckFileExists = true
             };
@@ -628,7 +637,7 @@ namespace LapDance
 
         internal void OpenPaths(string[] paths)
         {
-            if (paths.Length == 0 || paths.Length > 2) throw new InvalidDataException(Ui.T("Выбери один или два файла .blap или .olap.", "Select one or two .blap or .olap files."));
+            if (paths.Length == 0 || paths.Length > 2) throw new InvalidDataException(Ui.T("Выбери один или два файла заезда.", "Select one or two run files."));
             Lap a = Lap.Read(paths[0]);
             Lap b = paths.Length == 2 ? Lap.Read(paths[1]) : null;
             SetLaps(a, b);
@@ -669,15 +678,15 @@ namespace LapDance
                 Lap lap = laps[i];
                 fileNames[i].Text = lap == null ? (i == 0 ? Ui.T("Первый круг", "Lap A") : Ui.T("Круг для сравнения", "Reference lap")) :
                     (string.IsNullOrWhiteSpace(lap.Driver) ? lap.FileName : lap.Driver);
-                lapTimes[i].Text = lap == null ? "" : Values.LapTime(lap.Duration);
+                lapTimes[i].Text = lap == null ? "" : (lap.IsRally && lap.OfficialTime == 0 ? "≈ " : "") + Values.LapTime(lap.OfficialTime > 0 ? lap.OfficialTime : lap.Duration);
                 lapTimes[i].Visible = lap != null;
-                fileMetadata[i].Text = lap == null ? "BLAP / OLAP" : (lap.Optimal ? Ui.T("Оптимальный · ", "Optimal · ") : Ui.T("Лучший · ", "Best · ")) + lap.FileName;
+                fileMetadata[i].Text = lap == null ? "BLAP / OLAP / RPL / ACREPLAY / RAF" : (lap.HasWorld ? lap.FormatLabel + " · " : lap.Optimal ? Ui.T("Оптимальный · ", "Optimal · ") : Ui.T("Лучший · ", "Best · ")) + lap.FileName;
                 fileButtons[i].Text = lap != null ? Ui.T("Заменить", "Replace") : i == 0 ? Ui.T("Открыть", "Open") : Ui.T("Добавить", "Add");
                 tips.SetToolTip(fileMetadata[i], lap == null ? Ui.T("Выбери локальный файл круга.", "Choose a local lap file.") :
-                    TrackName(lap) + " · " + CarName(lap) + "\n" + lap.FileName + (lap.Telemetry == null ? "" : "\nIBT · " + lap.Telemetry.FileName));
+                    TrackName(lap) + " · " + CarName(lap) + "\n" + lap.FileName + (lap.TelemetryFile == null ? "" : "\n" + (lap.IsRally ? "NGP · " : "IBT · ") + lap.TelemetryFile));
             }
             Lap loaded = laps[0] ?? laps[1];
-            trackTitle.Text = loaded == null ? "iRacing" : TrackName(loaded) + "  /  " + CarName(loaded);
+            trackTitle.Text = loaded == null ? Ui.T("Анализ заездов", "Run analysis") : TrackName(loaded) + "  /  " + CarName(loaded);
             bool ready = session.Data != null;
             bool paired = HasReference;
             fit.Enabled = plus.Enabled = minus.Enabled = full.Enabled = ready;
@@ -756,11 +765,11 @@ namespace LapDance
             if (data == null) windowSummary.Text = "";
             else
             {
-                string scope = session.End - session.Start >= data.Length - 0.1 ? Ui.T("Круг", "Lap") : Ui.T("Отрезок", "Section");
+                string scope = session.End - session.Start >= data.Length - 0.1 ? (data.A.IsRally ? Ui.T("Доп", "Stage") : Ui.T("Круг", "Lap")) : Ui.T("Отрезок", "Section");
                 PairPoint start = data.At(session.Start), end = data.At(session.End);
                 string time = data.HasReference ? Values.Signed(end.Gap - start.Gap, 3) + Ui.T(" с", " s") :
                     Values.LapTime(end.A.Time - start.A.Time);
-                windowSummary.Text = scope + "   " + time;
+                windowSummary.Text = scope + "   " + (data.A.IsRally ? "≈ " : "") + time;
             }
             UpdateReadout();
         }
@@ -778,22 +787,26 @@ namespace LapDance
             values[0].Text = Values.Number(point.Distance, 0) + Ui.T(" м", " m");
             if (data.HasReference)
             {
-                values[1].Text = Values.Signed(point.Gap, 3) + Ui.T(" с", " s");
-                values[2].Text = Values.Number(Math.Abs(point.Offset), 1) + Ui.T(" м", " m") + (Math.Abs(point.Offset) < 0.05 ? "" : point.Offset > 0 ? Ui.T(" левее", " left") : Ui.T(" правее", " right"));
+                values[1].Text = double.IsNaN(point.Gap) ? "—" : (data.A.IsRally ? "≈ " : "") + Values.Signed(point.Gap, 3) + Ui.T(" с", " s");
+                values[2].Text = double.IsNaN(point.Offset) ? "—" : Values.Number(Math.Abs(point.Offset), 1) + Ui.T(" м", " m") + (Math.Abs(point.Offset) < 0.05 ? "" : point.Offset > 0 ? Ui.T(" левее", " left") : Ui.T(" правее", " right"));
             }
             else
             {
-                values[1].Text = Values.LapTime(point.A.Time);
-                values[2].Text = point.A.Gear == 0 ? "N" : point.A.Gear.ToString(Ui.Culture);
+                values[1].Text = (data.A.IsRally ? "≈ " : "") + Values.LapTime(point.A.Time);
+                double gear = data.A.SignalAt(point.A, Signal.Gear);
+                values[2].Text = gear == 0 ? "N" : Values.Number(gear, 0);
             }
-            values[3].Text = ShowValues(point.SpeedA, point.SpeedB, Ui.T(" км/ч", " km/h"));
-            values[4].Text = ShowValues(point.A.Gas * 100, point.B.Gas * 100, " %");
-            values[5].Text = ShowValues(point.A.Brake * 100, point.B.Brake * 100, " %");
+            values[3].Text = ShowSignal(data, point, Signal.Speed, Ui.T(" км/ч", " km/h"), 1);
+            values[4].Text = ShowSignal(data, point, Signal.Throttle, " %", 100);
+            values[5].Text = ShowSignal(data, point, Signal.Brake, " %", 100);
         }
 
-        private string ShowValues(double first, double second, string unit)
+        private static string ShowSignal(Comparison data, PairPoint point, Signal signal, string unit, int scale)
         {
-            return Values.Number(first, 0) + (HasReference ? " / " + Values.Number(second, 0) : "") + unit;
+            double first = data.A.SignalAt(point.A, signal, point.SpeedA) * scale;
+            double second = data.B == null ? double.NaN : data.B.SignalAt(point.B, signal, point.SpeedB) * scale;
+            if (double.IsNaN(first) && double.IsNaN(second)) return "—";
+            return Values.Number(first, 0) + (data.HasReference ? " / " + Values.Number(second, 0) : "") + unit;
         }
 
         private void ShowFullLap()

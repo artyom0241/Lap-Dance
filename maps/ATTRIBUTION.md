@@ -1,13 +1,13 @@
 # Navarra Speed Circuit
 
-Источник привязки — **PNOA 2023 · CC BY 4.0 · Sistema Cartográfico Nacional (SCNE)**.
+The reference alignment uses **PNOA 2023 · CC BY 4.0 · Sistema Cartográfico Nacional (SCNE)** imagery.
 
-- [Исторический WMS Instituto Geográfico Nacional de España](https://www.ign.es/wms/pnoa-historico?SERVICE=WMS&REQUEST=GetCapabilities)
-- [Годовые ортофото PNOA](https://pnoa.ign.es/pnoa-imagen/ortofotos-pnoa-anuales)
-- [Лицензия CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- [Instituto Geográfico Nacional de España historical WMS](https://www.ign.es/wms/pnoa-historico?SERVICE=WMS&REQUEST=GetCapabilities)
+- [PNOA annual orthophotos](https://pnoa.ign.es/pnoa-imagen/ortofotos-pnoa-anuales)
+- [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/)
 
-Файл `navarra-speedlong.axis` содержит производную опорную линию для наложения телеметрии. Её форма получена по ортофото старой конфигурации, а дистанция привязана по положению старта и изменению курса на круге. Файл содержит координаты и единичные поперечные направления. Абсолютные положения машин относительно кромки имеют погрешность привязки. Исходные круги пользователей в приложении и архиве отсутствуют.
+`navarra-speedlong.axis` stores a reference line for the telemetry overlay. Its shape is derived from imagery of the earlier layout and aligned to lap distance using the start position and changes in heading. Its alignment has a margin of error relative to the physical track edges.
 
-Файл `navarra-speedlong.surface` описывает обе кромки и участки поребриков относительно опорной линии. Контуры оцифрованы по белой разметке и границе основного гоночного покрытия на том же ортофото. В местах теней и примыканий контур интерполирован, рисунок полос поребриков схематичный. Пит-лейн, зоны вылета и вспомогательные дороги исключены. Производная векторная схема распространяется на условиях CC BY 4.0 с указанием того же источника.
+`navarra-speedlong.surface` describes track edges and kerb sections relative to the reference line. The outlines follow the white markings and edges of the main racing surface. Shadowed sections and junctions are interpolated, and kerb striping is schematic. The derived vector geometry is distributed under CC BY 4.0 with the attribution above.
 
-Файл `navarra-speedlong.diagram` содержит контур и расположение номеров поворотов из изображения, предоставленного пользователем. Условный контур извлечён из изображения и привязан к дистанции круга по положению стартовой прямой и профилю поворотов относительно опорной линии PNOA. Этот ресурс используется в режиме схемы.
+`navarra-speedlong.diagram` contains the outline and turn labels digitized from a user-supplied schematic. It is aligned to lap distance using the start straight and corner sequence. The app uses it in **Track diagram** mode.

@@ -1,51 +1,48 @@
+<p align="center"><img src="docs/images/logo.png" width="86" height="86" alt="Lap Dance logo"></p>
+
 # Lap Dance
 
-Приложение для анализа кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3. Для сравнения нужна одна конфигурация трассы и одинаковая разметка секторов.
+Lap Dance compares racing lines and telemetry on Windows and Android. Open a single run to review it, or compare two runs on the same layout. Follow both cars in a synchronized replay and see where the time went.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.3.1)
+**[Windows releases](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Android releases](https://github.com/artyom0241/Lap-Dance/releases?q=android-v) · [Build from source](#build-from-source)**
 
-Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
+![Lap Dance comparing Driver 1 and Driver 2 at Navarra, with a track map and synchronized telemetry charts](docs/images/lap-dance-windows.png)
 
-При запуске приложение проверяет релизы GitHub. Проверку также можно запустить вручную в **Настройки → Обновления**. Кнопка **Обновить** скачивает новую сборку, проверяет контрольную сумму, заменяет EXE и перезапускает Lap Dance. Для замены EXE приложению нужен доступ на запись в его папку.
+## Supported inputs
 
-## Круги и управление
+| Simulator | Open in Lap Dance | Available data |
+| --- | --- | --- |
+| iRacing | `.blap`, `.olap` (version 3) | Racing line, time delta, throttle, brake and gear. Attach a matching `.ibt` for RPM and steering. |
+| Richard Burns Rally / RallySimFans | `.rpl` (version 8) | Racing line and replay with estimated timing. Attach a text NGP log for recorded inputs and other channels. |
+| Assetto Corsa (2014) | `.acreplay` (classic version 16) | Racing line, speed, throttle, brake, gear, steering and RPM. Opens the first car’s fastest complete lap when available, or its recorded run. |
+| Live for Speed | `.raf` (version 2) | Racing line, speed, throttle, brake, handbrake, steering, gear and RPM from an exported lap. |
 
-- Нажми **Открыть** и выбери один файл для обзора или два для сравнения. К открытому кругу можно добавить второй через панель B. Файлы также можно перетащить из Проводника. Обычно круги лежат в `Documents\iRacing\lapfiles`.
-- `A ↔ B` меняет круги местами. Положительная дельта означает, что A проигрывает B. BLAP содержит сохранённый лучший круг, OLAP объединяет лучшие секторы.
-- Круг A показан красным, круг B — синим. При наведении на траекторию или график маркеры показывают положение и направление движения. Клик закрепляет точку, `Esc` снимает фиксацию. `←` и `→` сдвигают точку на 2 м, с `Shift` на 20 м.
-- Чтобы выбрать участок, зажми ЛКМ и протяни вдоль траектории на карте или по графику. Полотно подсветится во время перетаскивания. Отпусти ЛКМ, чтобы приблизить участок на карте и графиках. `Esc` отменяет выделение на карте, пока кнопка удерживается.
-- Перетаскивай карту зажатым колёсиком. Для поворота зажми ПКМ и двигай мышь влево или вправо. Прокрутка меняет масштаб под указателем. **Вся карта** показывает всю трассу и сбрасывает поворот.
-- Кнопки секторов и **Макс. расхождение** показывают соответствующий участок. **Весь круг** или `F` возвращает полный диапазон. `Ctrl+O` открывает пару файлов.
+These formats reflect the current source tree. Published downloads have their own release notes.
 
-Справа в одной панели собраны скорость, газ, тормоз, передача, обороты и угол руля. Под картой показаны расхождение траекторий на выбранном участке и дельта за полный круг.
+Live for Speed creates a `.raf` from a single-player replay. While the preceding lap is playing, press **Esc → Output lap data**. Find the export under `data/raf`. [Live for Speed replay analysis guide](https://www.lfs.net/replay-analysers)
 
-Время, поперечное положение, газ, тормоз и значение передачи берутся из файлов круга. Скорость оценивается по приращению времени на сетке дистанции. Для оборотов и угла руля используй **Данные IBT** и выбери запись с тем же кругом для A или B. Приложение ищет полный круг, совпадающий с BLAP по времени и профилю прохождения. Графики показывают только те каналы, которые есть в подключённых записях.
+Assetto Corsa supports the classic recording format. Save a classic replay if your CSP installation uses its newer recording format by default. [CSP replay documentation](https://docs.acstuff.club/general/replays/)
 
-## Гонка
+## Using Lap Dance
 
-Открой один или два круга и нажми **Гонка → Старт**. Маркер каждого пилота едет по времени своего круга. При сравнении маркер быстрого пилота остаётся на финише, пока второй заканчивает круг. Дельта A − B сравнивает время прохождения общей точки, до которой доехали оба.
+1. Select **Open** and choose one or two matching files. Add a reference later from slot B.
+2. Hover over the map or a chart to inspect the same point across both runs. Drag along the map or chart to select and zoom into a section.
+3. Open **Race** and press **Play**. Turn on **Follow** to keep the moving markers in view. Scrub the timeline or change playback speed to revisit a corner.
 
-Режим **Слежение** держит в кадре один маркер или оба, если открыт второй круг. **Вся трасса** возвращает обзор. Ручной сдвиг или поворот отключает слежение.
+On Windows, scroll to zoom, drag with the middle button to pan, and drag with the right button to rotate. Click to pin a point and press **Esc** to release it. [Android controls](android/README.md)
 
-Поставь повтор на паузу, перемотай ползунком или выбери скорость от 0,5× до 4×. У каждого пилота свой дисплей газа и тормоза за последние четыре секунды, скорости и передачи. Соответствующая запись IBT добавляет угол руля и обороты.
+Record RSF telemetry during the run to add inputs later. Under **NGP log**, attach the matching `.tsv`, `.txt` or `.csv` to A or B. Windows also reads the replay’s companion `.ini` for stage and official result information when available.
 
-## Внешний вид и карта
+The app processes recordings locally. Settings include light and dark palettes and automatic update checks.
 
-В меню **Настройки** можно менять тему, палитру и язык. Тёмные палитры — 'hub, GitHub Dark, Nord, Dracula и Tokyo Night. Светлые — GitHub Light, Solarized Light, Nord Snow, Rosé Pine Dawn и Catppuccin Latte. Приложение запоминает последнюю палитру каждой темы, язык и режим карты в `%LOCALAPPDATA%\LapDance\preferences.ini`.
+## Build from source
 
-- **Схема** показывает оцифрованный контур с номерами поворотов 1–15. Контур привязан к дистанции круга, чтобы совместить его с обеими траекториями и выделением на графиках.
-- **Без карты** оставляет две траектории и маркеры на чистом фоне.
+- **Windows** · Run `./build.ps1` in PowerShell with .NET Framework 4.5 or later installed. The script builds the EXE and its update checksum.
+- **Android** · Open `android` in Android Studio, or use the PowerShell build script with JDK 17 and Android SDK 35. [Android build instructions](android/README.md#build-from-source)
 
-Номерная схема **Navarra Speed Circuit** (`navarra\speedlong`) привязана к дистанции круга. Геометрия контура условная, а разница между траекториями вычисляется по поперечным смещениям в BLAP/OLAP. Для других трасс форма круга восстанавливается по курсу машины.
+## Format references and map credits
 
-[Картографический источник и привязка](maps/ATTRIBUTION.md) · [Формат BLAP v3](https://github.com/BoYanZh/GhostCarGenerator/blob/master/docs/iracing-v3-lap-format.md)
-
-## English quick start
-
-Use **Open** to review one lap or compare two compatible files. Add a reference later in slot B. Hover over a trace or chart to see the position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme, palette, and language and checks for updates. In **Race**, select **Play** to replay the loaded laps and **Follow** to keep the markers in view.
-
-## Сборка
-
-На Windows с .NET Framework 4.5+ открой PowerShell в папке исходников и выполни `.\build.ps1`. Параметр `-OutputPath` задаёт путь к выходному файлу. Для релиза рядом с EXE публикуется созданный сборкой файл `.exe.sha256`. Он нужен для проверки обновления, когда API GitHub недоступен.
-
-Для интерфейса использованы практики синхронного курсора и сравнения по дистанции из [MoTeC i2](https://www.motec.com.au/products/I2) и [Garage 61](https://garage61.net/whatsnew/202010260101).
+- [iRacing BLAP v3 format](https://github.com/BoYanZh/GhostCarGenerator/blob/master/docs/iracing-v3-lap-format.md)
+- [Assetto Corsa replay format research](https://github.com/abchouhan/acreplay-parser)
+- [Live for Speed RAF specification](https://www.lfs.net/programmer/raf)
+- [Navarra imagery, geometry and attribution](maps/ATTRIBUTION.md)

@@ -14,12 +14,13 @@ namespace LapDance
             internal readonly Lap Lap;
             internal readonly double[] Gas = new double[HistorySteps + 1];
             internal readonly double[] Brake = new double[HistorySteps + 1];
+            internal readonly double[] Handbrake = new double[HistorySteps + 1];
             internal readonly double[] Wheel = new double[HistorySteps + 1];
             internal int Count;
             internal Sample Position;
-            internal double Speed, Rpm, Steering, HistoryWidth;
-            private IbtLap lastTelemetry;
-            internal bool HasWheel { get { return Lap.Telemetry != null && Lap.Telemetry.HasSteering; } }
+            internal double Speed, Rpm, Steering, Gear, HistoryWidth;
+            private object lastTelemetry;
+            internal bool HasWheel { get { return Lap.Has(Signal.Steering); } }
             internal bool Finished { get { return Position.Time >= Lap.Duration; } }
 
             internal Car(Lap lap) { Lap = lap; }
@@ -27,14 +28,15 @@ namespace LapDance
             internal void Read(double elapsed)
             {
                 double time = Math.Min(elapsed, Lap.Duration);
-                IbtLap ibt = Lap.Telemetry;
-                if (Count != 0 && Position.Time == time && lastTelemetry == ibt) return;
-                lastTelemetry = ibt;
+                object telemetry = Lap.IsRally ? (object)Lap.Ngp : Lap.Telemetry;
+                if (Count != 0 && Position.Time == time && lastTelemetry == telemetry) return;
+                lastTelemetry = telemetry;
                 Position = Lap.AtTime(time);
-                Speed = Lap.EstimatedSpeed(Position.Distance);
-                bool wheel = HasWheel;
-                Rpm = ibt == null ? double.NaN : ibt.At(time, true);
-                Steering = ibt == null ? double.NaN : ibt.At(time, false);
+                Speed = Lap.SignalAt(Position, Signal.Speed);
+                Rpm = Lap.SignalAt(Position, Signal.Rpm);
+                Steering = Lap.SignalAt(Position, Signal.Steering);
+                Gear = Lap.SignalAt(Position, Signal.Gear);
+                double range = Lap.IsRally ? 1 : SteeringRange;
                 double start = Math.Max(0, time - HistorySeconds);
                 HistoryWidth = (time - start) / HistorySeconds;
                 int intervals = (int)Math.Ceiling(HistoryWidth * HistorySteps);
@@ -43,9 +45,10 @@ namespace LapDance
                 {
                     double t = intervals == 0 ? time : start + (time - start) * i / intervals;
                     Sample frame = Lap.AtTime(t);
-                    Gas[i] = frame.Gas;
-                    Brake[i] = frame.Brake;
-                    if (wheel) Wheel[i] = (Values.Clamp(ibt.At(t, false) / SteeringRange, -1, 1) + 1) / 2;
+                    Gas[i] = Lap.SignalAt(frame, Signal.Throttle);
+                    Brake[i] = Lap.SignalAt(frame, Signal.Brake);
+                    if (Lap.Has(Signal.Handbrake)) Handbrake[i] = Lap.SignalAt(frame, Signal.Handbrake);
+                    if (HasWheel) Wheel[i] = (Values.Clamp(Lap.SignalAt(frame, Signal.Steering) / range, -1, 1) + 1) / 2;
                 }
             }
         }
@@ -72,7 +75,7 @@ namespace LapDance
         {
             get
             {
-                if (!HasReference) return double.NaN;
+                if (!HasReference || A.Lap.HasWorld) return double.NaN;
                 if (A.Finished && B.Finished) return A.Lap.Duration - B.Lap.Duration;
                 double station = Math.Min(A.Position.Distance, B.Position.Distance);
                 return A.Lap.At(station).Time - B.Lap.At(station).Time;

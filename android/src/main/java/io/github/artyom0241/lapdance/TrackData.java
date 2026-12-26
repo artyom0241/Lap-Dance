@@ -82,6 +82,16 @@ final class TrackData {
     }
 
     static Maps build(Comparison data, Navarra track) {
+        if (data.axis!=null) {
+            Vec[] center=new Vec[data.points.length],a=new Vec[center.length],b=data.hasReference() ? new Vec[center.length] : null;
+            for (int i=0;i<center.length;i++) {
+                Pair point=data.points[i];
+                a[i]=new Vec(point.a.x,point.a.y);
+                if (b!=null) b[i]=new Vec(point.b.x,point.b.y);
+                center[i]=data.axis.referenceIsA ? a[i] : b[i];
+            }
+            return new Maps(new Scene(center,a,b,null,null,null),0);
+        }
         if (track == null || !track.supports(data.a)) return fallback(data);
         return new Maps(project(data,track), 0);
     }

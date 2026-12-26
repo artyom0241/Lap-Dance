@@ -191,6 +191,8 @@ namespace LapDance
         private double rotationAtPress;
         private double selectionStart;
         private bool linesOnly;
+        private Comparison rallyScene;
+        private GraphicsPath rallyPathA, rallyPathB;
         internal bool Following { get; private set; }
         internal event Action FollowChanged;
         internal double ZoomFactor { get { return zoom; } }
@@ -234,6 +236,16 @@ namespace LapDance
             session.FocusMap += FitSelection;
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (rallyPathA != null) rallyPathA.Dispose();
+                if (rallyPathB != null) rallyPathB.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
         internal void ShowLinesOnly(bool value)
         {
             if (linesOnly == value) return;
@@ -263,8 +275,8 @@ namespace LapDance
         {
             if (!Following || Width < 2 || Height < 2) { InvalidateCursor(); return; }
             Comparison data = session.Data;
-            PointF a = data.MapAt(RouteA, replay.A.Position.Distance);
-            PointF b = replay.HasReference ? data.MapAt(RouteB, replay.B.Position.Distance) : a;
+            PointF a = RaceWorld(RouteA, replay.A.Position);
+            PointF b = replay.HasReference ? RaceWorld(RouteB, replay.B.Position) : a;
             PointF next = new PointF((a.X + b.X) / 2, (a.Y + b.Y) / 2);
             PointF separation = Rotate(b.X - a.X, b.Y - a.Y);
             Rectangle view = Camera;
@@ -324,6 +336,17 @@ namespace LapDance
                 y1 = Math.Min(y1, Math.Min(a.Y, b.Y));
                 y2 = Math.Max(y2, Math.Max(a.Y, b.Y));
             }
+            if (!session.HasSection && session.Data.A.HasWorld)
+            {
+                PrepareRallyPaths();
+                using (Matrix rotate = new Matrix())
+                {
+                    rotate.Rotate((float)(rotation * 180 / Math.PI));
+                    RectangleF extent = rallyPathA.GetBounds(rotate);
+                    if (rallyPathB != null) extent = RectangleF.Union(extent, rallyPathB.GetBounds(rotate));
+                    x1 = extent.Left; x2 = extent.Right; y1 = extent.Top; y2 = extent.Bottom;
+                }
+            }
             float pad = Math.Max(12, Math.Max(x2 - x1, y2 - y1) * 0.10f);
             bounds = RectangleF.FromLTRB(x1 - pad, y1 - pad, x2 + pad, y2 + pad);
             center = Unrotate((x1 + x2) / 2, (y1 + y2) / 2);
@@ -382,7 +405,7 @@ namespace LapDance
         {
             if (session.Data == null)
             {
-                Theme.CenterText(g, ClientRectangle, Ui.T("Открой круг", "Open a lap"), Ui.T("Перетащи сюда файлы .blap или .olap.", "Drop .blap or .olap files here."));
+                Theme.CenterText(g, ClientRectangle, Ui.T("Открой круг", "Open a lap"), Ui.T("Перетащи сюда файлы .blap, .olap, .rpl, .acreplay или .raf.", "Drop .blap, .olap, .rpl, .acreplay or .raf files here."));
                 return;
             }
             Comparison data = session.Data;
@@ -393,15 +416,15 @@ namespace LapDance
                 using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(diagram.Surface.Asphalt), FillMode.Alternate);
             }
             else if (!linesOnly && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
-            else if (!linesOnly)
+            else if (!linesOnly && !data.A.HasWorld)
                 using (Pen baseLine = Theme.TrackPen(Theme.Track, 9)) g.DrawLines(baseLine, Project(data.Center));
             if (session.HasSection)
             {
                 if (!linesOnly) DrawRoadTint(g, session.Start, session.End, 69);
-                DrawLines(g, Project(RouteA), Project(RouteB), 146);
+                DrawWholeRoutes(g, 146);
                 DrawRangeLines(g, session.Start, session.End);
             }
-            else DrawLines(g, Project(RouteA), Project(RouteB), 255);
+            else DrawWholeRoutes(g, 255);
             if (linesOnly) return;
             if (diagram != null) DrawTurnLabels(g, diagram);
             else
@@ -409,6 +432,52 @@ namespace LapDance
                 DrawRouteMarks(g, data);
                 DrawScale(g);
             }
+        }
+
+        private void PrepareRallyPaths()
+        {
+            if (rallyScene == session.Data) return;
+            if (rallyPathA != null) rallyPathA.Dispose();
+            if (rallyPathB != null) rallyPathB.Dispose();
+            rallyScene = session.Data;
+            rallyPathA = RallyPath(rallyScene.A);
+            rallyPathB = rallyScene.HasReference ? RallyPath(rallyScene.B) : null;
+        }
+
+        private static GraphicsPath RallyPath(Lap lap)
+        {
+            GraphicsPath path = new GraphicsPath();
+            Sample previous = lap.Samples[0];
+            for (int i = 1; i < lap.Samples.Length; i++)
+            {
+                Sample next = lap.Samples[i];
+                if (!next.Jump && !lap.Samples[i + 1 < lap.Samples.Length ? i + 1 : i].Jump &&
+                    next.Distance - previous.Distance < .8 && i < lap.Samples.Length - 1) continue;
+                if (next.Jump) path.StartFigure();
+                else path.AddLine(Comparison.World(previous), Comparison.World(next));
+                previous = next;
+            }
+            return path;
+        }
+
+        private void DrawWholeRoutes(Graphics g, int opacity)
+        {
+            if (!session.Data.A.HasWorld) { DrawLines(g, Project(RouteA), Project(RouteB), opacity); return; }
+            PrepareRallyPaths();
+            GraphicsState state = g.Save();
+            PointF origin = Screen(PointF.Empty);
+            float scale = (float)WorldScale;
+            using (Matrix camera = new Matrix((float)cosRotation * scale, (float)sinRotation * scale,
+                -(float)sinRotation * scale, (float)cosRotation * scale, origin.X, origin.Y))
+            {
+                g.Transform = camera;
+                using (Pen line = Theme.TrackPen(Color.FromArgb(opacity, LineA), 2.05f / scale))
+                {
+                    g.DrawPath(line, rallyPathA);
+                    if (rallyPathB != null) { line.Color = Color.FromArgb(opacity, LineB); g.DrawPath(line, rallyPathB); }
+                }
+            }
+            g.Restore(state);
         }
 
         private void DrawLines(Graphics g, PointF[] a, PointF[] b, int opacity)
@@ -512,7 +581,12 @@ namespace LapDance
 
         private PointF RaceLocation(PointF[] route, Sample point)
         {
-            return Screen(session.Data.MapAt(route, point.Distance));
+            return Screen(RaceWorld(route, point));
+        }
+
+        private PointF RaceWorld(PointF[] route, Sample point)
+        {
+            return session.Data.A.HasWorld ? Comparison.World(point) : session.Data.MapAt(route, point.Distance);
         }
 
         private void DrawRaceMarker(Graphics g, PointF dot, Color color, string letter, int side)

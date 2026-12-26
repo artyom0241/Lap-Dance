@@ -1,29 +1,24 @@
-# Lap Dance для Android
+# Lap Dance for Android
 
-[Скачать подписанный APK](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.3.1) для Android 8.0 и новее.
+Compare racing telemetry, zoom into driving lines, and follow one or two cars in a replay. [Android releases](https://github.com/artyom0241/Lap-Dance/releases?q=android-v)
 
-## Анализ кругов
+## Controls
 
-- Через **Открыть** выбери один BLAP или OLAP версии 3 для обзора либо два файла с одной конфигурации трассы для сравнения. Карточка B добавляет второй круг к открытому.
-- На обычном экране карта и графики расположены друг под другом. На широком экране они становятся двумя колонками.
-- Перетаскивай карту одним пальцем. Щипок меняет масштаб, а поворот двумя пальцами вращает карту. Нажатие на траекторию закрепляет точку. Карточка позиции снимает фиксацию.
-- Включи **Выбор** и протяни по траектории или графику, чтобы выделить отрезок. Карта и графики приблизятся к выбранному диапазону. Кнопки секторов и **Макс. расхождение** открывают соответствующий участок.
-- Для Navarra доступна номерная схема. Для других трасс контур восстанавливается из данных кругов. **Без карты** оставляет траектории и маркеры.
-- Скорость оценивается по дистанции и времени. Обороты и угол руля добавляются через меню **IBT** из записи, совпадающей с BLAP по времени и профилю дистанции. Поперечное расхождение и дельта показаны отдельно под картой.
-- Во вкладке **Гонка** нажми **Старт**, чтобы повторить один или два открытых круга. **Слежение** держит маркеры в кадре, а **Вся трасса** возвращает общий план. Повтор можно перематывать и менять его скорость от 0,5× до 4×.
-- В настройках доступны русский и английский, пять тёмных и пять светлых палитр. Выбор сохраняется на устройстве. Файлы кругов обрабатываются локально.
-- Приложение проверяет релизы GitHub при запуске. Кнопка **Обновить** в **Настройки → Обновления** скачивает APK и передаёт его системному установщику. Android может попросить разрешение на установку из Lap Dance и подтверждение установки.
+- Tap **Open** to load one run or compare two compatible files. Slot B adds a reference to an open run. [Supported inputs](../README.md#supported-inputs)
+- Drag with one finger to pan. Pinch to zoom or twist with two fingers to rotate. Tap a driving line to pin a position, and tap the distance readout to release it.
+- Turn on **Select** and drag along a driving line or chart to zoom into a section.
+- Select **Race → Play** for a replay. **Follow** keeps the cars in view. Scrub the timeline or pick a speed between 0.5× and 4×.
+- Use **IBT** to attach a matching iRacing recording, or **NGP** to attach a text telemetry log to an RSF replay.
+- Use **Settings** to change the theme, palette or language and to check for updates.
 
-[Источник ортофото и сведения о привязке Navarra](../maps/ATTRIBUTION.md)
+## Build from source
 
-## Сборка
+Open this directory in Android Studio. The project uses JDK 17, Android SDK 35 and Gradle 8.9 or later. The map resources are loaded from `../maps`.
 
-Открой папку `android` в Android Studio. Проект использует JDK 17, Android SDK 35 и Gradle 8.9 или новее. Ресурсы карты берутся из соседней папки `maps`.
-
-Сборка подписанного APK доступна и из PowerShell. Скрипту нужны JDK 17, файл `android.jar` из платформы SDK 35, Build Tools 35.0.0 и хранилище ключа. Перед запуском передай пароль через переменную окружения `LAPDANCE_SIGNING_PASSWORD`.
+The PowerShell build also produces a signed APK. Set `LAPDANCE_SIGNING_PASSWORD` in the environment, then pass your signing keystore and the Android build tools.
 
 ```powershell
 .\build.ps1 -Jdk C:\path\jdk-17 -AndroidJar C:\path\sdk\platforms\android-35\android.jar -BuildTools C:\path\sdk\build-tools\35.0.0 -KeyStore C:\path\lapdance-release.p12
 ```
 
-Идентификатор приложения — `io.github.artyom0241.lapdance`. Обновления установленного APK должны быть подписаны тем же ключом.
+The application ID is `io.github.artyom0241.lapdance`. Android updates must be signed with the same key as the installed app.

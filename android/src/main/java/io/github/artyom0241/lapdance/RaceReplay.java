@@ -9,39 +9,38 @@ final class RaceReplay {
 
     static final class Car {
         final Lap lap;
-        final double[] gas=new double[HISTORY_STEPS+1], brake=new double[HISTORY_STEPS+1], wheel=new double[HISTORY_STEPS+1];
+        final double[] gas=new double[HISTORY_STEPS+1], brake=new double[HISTORY_STEPS+1], wheel=new double[HISTORY_STEPS+1], handbrake=new double[HISTORY_STEPS+1];
         Sample position;
         int count;
-        double speed, rpm, steering, historyWidth;
-        private IbtLap lastTelemetry;
+        double speed, rpm, steering, gear, historyWidth;
+        private Object lastTelemetry;
 
         Car(Lap lap) { this.lap=lap; }
-        boolean hasWheel() { return lap.ibt!=null && lap.ibt.hasSteering; }
+        boolean hasWheel() { return lap.has(Signal.STEER); }
         boolean finished() { return position.time>=lap.duration; }
 
         void read(double elapsed) {
             double time=Math.min(elapsed,lap.duration);
-            IbtLap ibt=lap.ibt;
-            if (position!=null && position.time==time && lastTelemetry==ibt) return;
-            lastTelemetry=ibt;
+            Object telemetry=lap.rally() ? lap.ngp : lap.ibt;
+            if (position!=null && position.time==time && lastTelemetry==telemetry) return;
+            lastTelemetry=telemetry;
             position=lap.atTime(time);
-            speed=lap.speed(position.distance);
-            boolean hasSteering=hasWheel();
-            rpm=ibt==null ? Double.NaN : ibt.at(time,true);
-            steering=ibt==null ? Double.NaN : ibt.at(time,false);
+            speed=lap.signal(position,Signal.SPEED,Double.NaN);
+            rpm=lap.signal(position,Signal.RPM,Double.NaN);
+            steering=lap.signal(position,Signal.STEER,Double.NaN);
+            gear=lap.signal(position,Signal.GEAR,Double.NaN);
+            double range=lap.rally() ? 1 : STEERING_RANGE;
             double start=Math.max(0,time-HISTORY_SECONDS);
             historyWidth=(time-start)/HISTORY_SECONDS;
             int intervals=(int)Math.ceil(historyWidth*HISTORY_STEPS);
             count=intervals+1;
-            int sample=lap.sampleBeforeTime(start);
             for (int i=0; i<count; i++) {
                 double t=intervals==0 ? time : start+(time-start)*i/intervals;
-                while (sample<lap.samples.length-2 && lap.samples[sample+1].time<t) sample++;
-                Sample a=lap.samples[sample], b=lap.samples[sample+1];
-                double mix=(t-a.time)/(b.time-a.time);
-                gas[i]=lerp(a.gas,b.gas,mix);
-                brake[i]=lerp(a.brake,b.brake,mix);
-                if (hasSteering) wheel[i]=(clamp(ibt.at(t,false)/STEERING_RANGE,-1,1)+1)/2;
+                Sample frame=lap.atTime(t);
+                gas[i]=lap.signal(frame,Signal.GAS,Double.NaN);
+                brake[i]=lap.signal(frame,Signal.BRAKE,Double.NaN);
+                if (lap.has(Signal.HANDBRAKE)) handbrake[i]=lap.signal(frame,Signal.HANDBRAKE,Double.NaN);
+                if (hasWheel()) wheel[i]=(clamp(lap.signal(frame,Signal.STEER,Double.NaN)/range,-1,1)+1)/2;
             }
         }
     }
@@ -62,7 +61,7 @@ final class RaceReplay {
     boolean hasReference() { return b!=null; }
 
     double gap() {
-        if (!hasReference()) return Double.NaN;
+        if (!hasReference() || a.lap.hasWorld()) return Double.NaN;
         if (a.finished() && b.finished()) return a.lap.duration-b.lap.duration;
         double station=Math.min(a.position.distance,b.position.distance);
         return a.lap.at(station).time-b.lap.at(station).time;

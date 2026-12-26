@@ -77,12 +77,33 @@ final class LapData {
         }
     }
 
+    enum Format { IRACING, RBR, ASSETTO, LFS }
+
+    enum Signal { SPEED, GAS, BRAKE, GEAR, RPM, STEER, HANDBRAKE }
+
     static final class Sample {
         final double distance, time, lateral, yaw, gas, brake;
         final int gear;
+        final double x,y,z,speed,rpm,steering,handbrake;
+        final boolean world,jump;
         Sample(double distance, double time, double lateral, double yaw, double gas, double brake, int gear) {
             this.distance = distance; this.time = time; this.lateral = lateral;
             this.yaw = yaw; this.gas = gas; this.brake = brake; this.gear = gear;
+            x=y=z=speed=rpm=steering=handbrake=0; world=jump=false;
+        }
+        Sample(double distance,double time,double lateral,double x,double y,double z,double speed,boolean jump) {
+            this(distance,time,lateral,x,y,z,speed,jump,Double.NaN,Double.NaN,Integer.MIN_VALUE,
+                    Double.NaN,Double.NaN,Double.NaN);
+        }
+        Sample(double distance,double time,double lateral,double x,double y,double z,double speed,boolean jump,
+                double gas,double brake,int gear,double rpm,double steering,double handbrake) {
+            this.distance=distance; this.time=time; this.lateral=lateral;
+            this.x=x; this.y=y; this.z=z; this.speed=speed; this.jump=jump; world=true;
+            yaw=0; this.gas=gas; this.brake=brake; this.gear=gear;
+            this.rpm=rpm; this.steering=steering; this.handbrake=handbrake;
+        }
+        Sample atStation(double station,double time,double offset,boolean breakInPath) {
+            return new Sample(station,time,offset,x,y,z,speed,breakInPath,gas,brake,gear,rpm,steering,handbrake);
         }
     }
 
@@ -92,10 +113,25 @@ final class LapData {
         final double duration, length;
         final Sector[] sectors;
         final Sample[] samples;
+        final int rallyMap;
+        final Format format;
         IbtLap ibt;
+        NgpTelemetry ngp;
+
+        boolean rally() { return format==Format.RBR; }
+        boolean hasWorld() { return format!=Format.IRACING; }
+        boolean hasAuxiliaryTelemetry() { return !hasWorld() || rally(); }
+        String formatLabel() { return filename.substring(filename.lastIndexOf('.')+1).toUpperCase(java.util.Locale.ROOT); }
+        boolean hasTelemetry() { return rally() ? ngp!=null : ibt!=null; }
 
         Lap(String filename, String driver, String track, String car, boolean optimal,
             double duration, double length, Sector[] sectors, Sample[] samples) {
+            this(filename,driver,track,car,optimal,duration,length,sectors,samples,-1,Format.IRACING);
+        }
+
+        Lap(String filename,String driver,String track,String car,boolean optimal,double duration,double length,
+                Sector[] sectors,Sample[] samples,int rallyMap,Format format) {
+            this.rallyMap=rallyMap; this.format=format;
             this.filename = filename; this.driver = driver; this.track = track; this.car = car;
             this.optimal = optimal; this.duration = duration; this.length = length;
             this.sectors = sectors; this.samples = samples;
@@ -103,6 +139,12 @@ final class LapData {
 
         static Lap read(InputStream input, String name) throws IOException {
             final int table = 0x5b0, records = 0x5c0, sectorSize = 32, sampleSize = 28;
+            String lower=name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.endsWith(".rpl")) return RbrReplay.read(buffer(input,128*1024*1024),name);
+            if (lower.endsWith(".acreplay")) return CircuitReplay.assetto(input,name);
+            if (lower.endsWith(".raf")) return CircuitReplay.liveForSpeed(input,name);
+            if (lower.endsWith(".spr") || lower.endsWith(".mpr"))
+                throw new Problem("For Live for Speed, open a .raf export from the replay.", "Для Live for Speed выбери экспорт .raf из повтора.");
             ByteBuffer file = buffer(input, 32 * 1024 * 1024);
             if (file.limit() < records) throw badLap();
             String magic = text(file, 0, 4);
@@ -166,18 +208,14 @@ final class LapData {
         }
 
         Sample at(double d) {
-            return interpolate(d, false);
+            return interpolate(samples,d,false);
         }
 
         Sample atTime(double time) {
-            return interpolate(time, true);
+            return interpolate(samples,time,true);
         }
 
-        int sampleBeforeTime(double time) {
-            return sampleBefore(time, true);
-        }
-
-        private int sampleBefore(double value, boolean byTime) {
+        private static int sampleBefore(Sample[] samples,double value,boolean byTime) {
             int low = 0, high = samples.length - 1;
             while (high - low > 1) {
                 int mid = (low + high) / 2;
@@ -188,15 +226,51 @@ final class LapData {
             return low;
         }
 
-        private Sample interpolate(double value, boolean byTime) {
-            if (value <= 0) return samples[0];
-            if (value >= (byTime ? duration : length)) return samples[samples.length - 1];
-            int low = sampleBefore(value, byTime), high = low + 1;
+        static Sample interpolate(Sample[] samples,double value,boolean byTime) {
+            Sample first=samples[0],last=samples[samples.length-1];
+            if (value<=(byTime ? first.time : first.distance)) return first;
+            if (value>=(byTime ? last.time : last.distance)) return last;
+            int low=sampleBefore(samples,value,byTime),high=low+1;
             Sample a = samples[low], b = samples[high];
             double t = byTime ? (value - a.time) / (b.time - a.time) : (value - a.distance) / (b.distance - a.distance);
-            return new Sample(byTime ? lerp(a.distance,b.distance,t) : value, byTime ? value : lerp(a.time,b.time,t),
+            double station=byTime ? lerp(a.distance,b.distance,t) : value, clock=byTime ? value : lerp(a.time,b.time,t);
+            if (a.world) {
+                double xyz=b.jump && t<1 ? 0 : t;
+                if (b.jump && !byTime && t>0) clock=Double.NaN;
+                return new Sample(station,clock,lerp(a.lateral,b.lateral,t),lerp(a.x,b.x,xyz),lerp(a.y,b.y,xyz),
+                        lerp(a.z,b.z,xyz),lerp(a.speed,b.speed,xyz),false,lerp(a.gas,b.gas,t),lerp(a.brake,b.brake,t),
+                        t<1 ? a.gear : b.gear,lerp(a.rpm,b.rpm,t),lerp(a.steering,b.steering,t),lerp(a.handbrake,b.handbrake,t));
+            }
+            return new Sample(station,clock,
                     lerp(a.lateral,b.lateral,t), a.yaw + angle(b.yaw-a.yaw)*t,
                     lerp(a.gas,b.gas,t), lerp(a.brake,b.brake,t), t < .5 ? a.gear : b.gear);
+        }
+
+        boolean has(Signal signal) {
+            if (signal==Signal.SPEED) return true;
+            if (rally()) return ngp!=null && ngp.has(signal);
+            if (hasWorld()) return signal!=Signal.HANDBRAKE || format==Format.LFS;
+            if (signal==Signal.RPM) return ibt!=null && ibt.hasRpm;
+            if (signal==Signal.STEER) return ibt!=null && ibt.hasSteering;
+            return signal!=Signal.HANDBRAKE;
+        }
+
+        double signal(Sample sample,Signal channel,double estimate) {
+            if (!Double.isFinite(sample.time)) return Double.NaN;
+            if (rally()) {
+                double actual=ngp==null ? Double.NaN : ngp.at(sample.time,channel);
+                return channel==Signal.SPEED && Double.isNaN(actual) ? sample.speed : actual;
+            }
+            switch (channel) {
+                case SPEED: return hasWorld() ? sample.speed : Double.isNaN(estimate) ? speed(sample.distance) : estimate;
+                case GAS: return sample.gas;
+                case BRAKE: return sample.brake;
+                case GEAR: return sample.gear;
+                case RPM: return hasWorld() ? sample.rpm : ibt==null ? Double.NaN : ibt.at(sample.time,true);
+                case STEER: return hasWorld() ? sample.steering : ibt==null ? Double.NaN : ibt.at(sample.time,false);
+                case HANDBRAKE: return hasWorld() ? sample.handbrake : Double.NaN;
+                default: return Double.NaN;
+            }
         }
 
         double speed(double d) {
@@ -213,7 +287,7 @@ final class LapData {
             this.distance = distance; this.a = a; this.b = b; this.speedA = speedA; this.speedB = speedB;
         }
         double gap() { return a.time - b.time; }
-        double offset() { return a.lateral - b.lateral; }
+        double offset() { return Double.isNaN(gap()) ? Double.NaN : a.lateral-b.lateral; }
     }
 
     static final class Comparison {
@@ -221,24 +295,28 @@ final class LapData {
         final double length, step, peakOffset;
         final Pair[] points;
         final TrackData.Maps maps;
+        final RbrReplay.Axis axis;
 
         Comparison(Lap a, Lap b, TrackData.Navarra navarra) throws IOException {
             if (b!=null) {
-                if (!a.track.equalsIgnoreCase(b.track))
+                if (a.format!=b.format || (a.rally() ? a.rallyMap!=b.rallyMap : !a.track.equalsIgnoreCase(b.track)) ||
+                    (a.hasWorld() && Math.hypot(a.samples[0].x-b.samples[0].x,a.samples[0].y-b.samples[0].y)>100))
                     throw new Problem("Choose two laps from the same track configuration.", "Нужны два круга одной конфигурации трассы.");
-                if (Math.abs(a.length - b.length) > 1 || a.sectors.length != b.sectors.length) throw differentGrid();
+                if (!a.hasWorld() && (Math.abs(a.length-b.length)>1 || a.sectors.length!=b.sectors.length)) throw differentGrid();
                 for (int i = 0; i < a.sectors.length; i++)
                     if (Math.abs(a.sectors[i].end - b.sectors[i].end) > 1) throw differentGrid();
             }
             this.a = a; this.b = b;
-            length = hasReference() ? Math.min(a.length, b.length) : a.length;
+            axis=a.hasWorld() ? new RbrReplay.Axis(a,b) : null;
+            length=axis!=null ? axis.reference.length : hasReference() ? Math.min(a.length,b.length) : a.length;
             int intervals = Math.max(2, Math.min(10000, (int)Math.ceil(length / 2)));
             step = length / intervals;
             points = new Pair[intervals + 1];
             int peak = 0;
+            double largest=0;
             for (int i = 0; i < points.length; i++) {
                 points[i] = at(i * step);
-                if (hasReference() && Math.abs(points[i].offset()) > Math.abs(points[peak].offset())) peak = i;
+                if (hasReference() && Math.abs(points[i].offset())>largest) { peak=i; largest=Math.abs(points[i].offset()); }
             }
             peakOffset = points[peak].distance;
             maps = TrackData.build(this, navarra);
@@ -252,6 +330,7 @@ final class LapData {
 
         Pair at(double d) {
             d = clamp(d, 0, length);
+            if (axis!=null) return axis.at(d);
             double da = d >= length ? a.length : d;
             if (!hasReference()) return new Pair(d,a.at(da),null,a.speed(da),Double.NaN);
             double db = d >= length ? b.length : d;

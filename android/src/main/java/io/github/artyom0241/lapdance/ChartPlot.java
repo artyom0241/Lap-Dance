@@ -18,8 +18,8 @@ import java.util.List;
 import static io.github.artyom0241.lapdance.LapData.*;
 
 final class ChartPlot extends View implements Workspace.Listener {
-    private enum Channel { SPEED, GAS, BRAKE, GEAR, RPM, STEER, LINE, GAP }
-    private static final Channel[] DRIVING = {Channel.SPEED,Channel.GAS,Channel.BRAKE,Channel.GEAR,Channel.RPM,Channel.STEER};
+    private enum Channel { SPEED, GAS, BRAKE, GEAR, RPM, STEER, HANDBRAKE, LINE, GAP }
+    private static final Channel[] DRIVING = {Channel.SPEED,Channel.GAS,Channel.BRAKE,Channel.GEAR,Channel.RPM,Channel.STEER,Channel.HANDBRAKE};
     private static final Channel[] OVERVIEW = {Channel.LINE,Channel.GAP};
     private static final class Band {
         final RectF plot;
@@ -71,36 +71,30 @@ final class ChartPlot extends View implements Workspace.Listener {
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         int height= state.data==null ? 100 : 8;
         if (state.data!=null)
-            for (Channel channel : channels) height+=available(channel) ? (channel==Channel.LINE || channel==Channel.GAP ? 112 : 119) : 32;
+            for (Channel channel : channels) if (show(channel)) height+=available(channel) ? (channel==Channel.LINE || channel==Channel.GAP ? 112 : 119) : 32;
         setMeasuredDimension(resolveSize((int)(310*dp),widthSpec),resolveSize(Math.round(height*dp),heightSpec));
     }
 
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) { background=null; dirty=true; }
 
-    private static boolean has(Lap lap,boolean rpm) {
-        return lap!=null && lap.ibt!=null && (rpm ? lap.ibt.hasRpm : lap.ibt.hasSteering);
-    }
+    private static final Signal[] SIGNALS=Signal.values();
+
+    private boolean show(Channel channel) { return channel!=Channel.HANDBRAKE || state.data.a.rally() || available(channel); }
 
     private boolean available(Channel channel) {
-        if (channel!=Channel.RPM && channel!=Channel.STEER) return true;
-        boolean rpm=channel==Channel.RPM;
-        return state.data!=null && (has(state.data.a,rpm) || has(state.data.b,rpm));
+        if (channel==Channel.LINE || channel==Channel.GAP) return true;
+        Signal signal=SIGNALS[channel.ordinal()];
+        return state.data!=null && (state.data.a.has(signal) || (state.data.b!=null && state.data.b.has(signal)));
     }
 
     private double value(Pair point,Channel channel,boolean first) {
         if (!first && !state.data.hasReference()) return Double.NaN;
-        Sample sample=first ? point.a : point.b;
-        switch(channel) {
-            case SPEED: return first ? point.speedA : point.speedB;
-            case GAS: return sample.gas*100;
-            case BRAKE: return sample.brake*100;
-            case GEAR: return sample.gear;
-            case LINE: return first ? point.offset() : 0;
-            case GAP: return first ? point.gap() : 0;
-            default:
-                Lap lap=first ? state.data.a : state.data.b;
-                return lap.ibt==null ? Double.NaN : lap.ibt.at(sample.time,channel==Channel.RPM);
-        }
+        if (channel==Channel.LINE) return first || Double.isNaN(point.offset()) ? point.offset() : 0;
+        if (channel==Channel.GAP) return first || Double.isNaN(point.gap()) ? point.gap() : 0;
+        Lap lap=first ? state.data.a : state.data.b;
+        double value=lap.signal(first ? point.a : point.b,SIGNALS[channel.ordinal()],first ? point.speedA : point.speedB);
+        if (channel==Channel.GAS || channel==Channel.BRAKE || channel==Channel.HANDBRAKE || (lap.rally() && channel==Channel.STEER)) value*=100;
+        return value;
     }
 
     private String title(Channel channel) {
@@ -110,9 +104,10 @@ final class ChartPlot extends View implements Workspace.Listener {
             case BRAKE: return t("Тормоз, %","Brake, %");
             case GEAR: return t("Передача","Gear");
             case RPM: return t("Обороты, об/мин","Engine speed, RPM");
-            case STEER: return t("Угол руля, °","Steering angle, °");
+            case STEER: return state.data.a.rally() ? t("Руль, %","Steering, %") : t("Угол руля, °","Steering angle, °");
+            case HANDBRAKE: return t("Ручник, %","Handbrake, %");
             case LINE: return t("Расхождение A − B, м","Line difference A − B, m");
-            default: return t("Дельта A − B за круг, с","Full lap delta A − B, s");
+            default: return state.data.a.rally() ? t("Дельта A − B, с · оценка","Time delta A − B, s · estimated") : t("Дельта A − B за круг, с","Full lap delta A − B, s");
         }
     }
 
@@ -124,7 +119,7 @@ final class ChartPlot extends View implements Workspace.Listener {
 
     private void scale(Band band,int from,int to) {
         Channel q=band.channel;
-        if (q==Channel.GAS || q==Channel.BRAKE) { band.low=0; band.high=100; band.tick=25; return; }
+        if (q==Channel.GAS || q==Channel.BRAKE || q==Channel.HANDBRAKE) { band.low=0; band.high=100; band.tick=25; return; }
         boolean zero=q==Channel.LINE || q==Channel.GAP || q==Channel.STEER;
         double min=zero ? 0 : Double.POSITIVE_INFINITY, max=zero ? 0 : Double.NEGATIVE_INFINITY;
         for (int i=from;i<=to;i++) {
@@ -158,9 +153,10 @@ final class ChartPlot extends View implements Workspace.Listener {
         }
         float y=4*dp;
         for (Channel channel : channels) {
+            if (!show(channel)) continue;
             text(c,title(channel),12*dp,y+13*dp,colors.ink,12,true,Paint.Align.LEFT);
             if (!available(channel)) {
-                text(c,t("Из IBT","From IBT"),getWidth()-11*dp,y+13*dp,colors.muted,10,false,Paint.Align.RIGHT);
+                text(c,state.data.a.rally() ? t("Из лога NGP","From an NGP log") : t("Из IBT","From IBT"),getWidth()-11*dp,y+13*dp,colors.muted,10,false,Paint.Align.RIGHT);
                 stroke(colors.border,dp);
                 c.drawLine(12*dp,y+26*dp,getWidth()-11*dp,y+26*dp,pen);
                 y+=32*dp;

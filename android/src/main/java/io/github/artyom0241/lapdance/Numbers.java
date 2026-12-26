@@ -21,11 +21,13 @@ final class Numbers {
     }
 
     String signed(double value,int precision) {
+        if (!Double.isFinite(value)) return "—";
         if (Math.abs(value) < .5*Math.pow(10,-precision)) return value(0,precision);
         return (value > 0 ? "+" : "−") + value(Math.abs(value),precision);
     }
 
     String lap(double seconds) {
+        if (!Double.isFinite(seconds)) return "—";
         long ms = Math.round(seconds*1000);
         return String.format(locale,"%d:%02d%c%03d",ms/60000,(ms/1000)%60,formats[1].getDecimalFormatSymbols().getDecimalSeparator(),ms%1000);
     }

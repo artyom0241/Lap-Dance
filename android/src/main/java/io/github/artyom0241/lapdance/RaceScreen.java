@@ -163,7 +163,7 @@ final class RaceScreen extends LinearLayout {
             if (playIcon!=icon) { playIcon=icon; icon.attach(play); }
             rate.setText((speed==0 ? "0.5" : Integer.toString((int)RATES[speed]))+"×");
             String clock=formatTime(replay.elapsed)+" / "+formatTime(replay.duration);
-            time.setText(replay.hasReference() ? clock+"    ·    Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s") : clock);
+            time.setText(replay.a.lap.rally() ? "≈ "+clock : replay.hasReference() && !replay.a.lap.hasWorld() ? clock+"    ·    Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s") : clock);
         }
         removeCallbacks(frame);
         if (replay.playing && isAttachedToWindow()) postOnAnimation(frame);

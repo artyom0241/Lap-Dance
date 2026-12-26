@@ -39,7 +39,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -417,7 +420,7 @@ public final class MainActivity extends Activity {
     }
 
     private View sessionTitle() {
-        String layout=t("Телеметрия iRacing","iRacing telemetry");
+        String layout=t("Анализ заездов","Run analysis");
         Lap lap=laps[0]!=null ? laps[0] : laps[1];
         if (lap!=null) {
             String track=lap.track.replace('\\','/'), car=lap.car.replace('\\','/');
@@ -441,9 +444,10 @@ public final class MainActivity extends Activity {
         singleLine(driver);
         LinearLayout.LayoutParams width=new LinearLayout.LayoutParams(0,-2,1);
         width.leftMargin=dp(6); top.addView(driver,width); panel.addView(top);
-        add(panel,text(lap==null ? "BLAP / OLAP" : numbers.lap(lap.duration),lap==null ? 10 : 16,hue,true),5);
+        add(panel,text(lap==null ? "BLAP / OLAP / RPL / ACREPLAY / RAF" : (lap.rally() ? "≈ " : "")+numbers.lap(lap.duration),lap==null ? 10 : 16,hue,true),5);
         if (lap!=null) {
-            TextView filename=text((lap.optimal ? "OLAP · " : "BLAP · ") + lap.filename + (lap.ibt==null ? "" : " · IBT"),9,colors.muted,false);
+            TextView filename=text((lap.hasWorld() ? lap.formatLabel()+" · " : lap.optimal ? "OLAP · " : "BLAP · ") + lap.filename +
+                    (lap.hasTelemetry() ? (lap.rally() ? " · NGP" : " · IBT") : ""),9,colors.muted,false);
             singleLine(filename); add(panel,filename,4);
         }
         panel.setContentDescription((slot==0?"A: ":"B: ")+driver.getText()+". "+t("Выбрать или заменить круг","Choose or replace lap"));
@@ -469,8 +473,10 @@ public final class MainActivity extends Activity {
         LinearLayout controls=row();
         mapChoice=button("",false,this::mapMenu); controls.addView(mapChoice);
         Glyph.LAYERS.attach(mapChoice);
-        TextView ibt=button("IBT ▾",false,this::ibtMenu);
-        ibt.setContentDescription(t("Подключить IBT","Attach IBT")); inline(controls,ibt,5);
+        boolean rally=laps[0]!=null && laps[0].rally();
+        TextView telemetry=button(rally ? "NGP ▾" : "IBT ▾",false,this::telemetryMenu);
+        telemetry.setContentDescription(rally ? t("Подключить NGP","Attach NGP") : t("Подключить IBT","Attach IBT"));
+        if (laps[0]==null || laps[0].hasAuxiliaryTelemetry()) inline(controls,telemetry,5);
         if (state.data!=null) {
             if (hasReference()) inline(controls,button("A ↔ B",false,this::swap),5);
             space(controls); inline(controls,button(t("Весь круг","Full lap"),false,this::full),4);
@@ -517,25 +523,33 @@ public final class MainActivity extends Activity {
         if (point==null) return;
         metricNames[0].setText(state.pinned ? t("ТОЧКА ЗАКРЕПЛЕНА","POSITION PINNED") : t("ПОЗИЦИЯ","DISTANCE"));
         readings[0].setText(numbers.value(point.distance,0)+t(" м"," m"));
+        boolean rally=state.data.a.rally();
+        String approx=rally ? "≈ " : "";
         if (hasReference()) {
-            readings[1].setText(numbers.signed(point.gap(),3)+t(" с"," s"));
-            String direction=Math.abs(point.offset())<.05 ? "" : point.offset()>0 ? t(" левее"," left") : t(" правее"," right");
-            readings[2].setText(numbers.value(Math.abs(point.offset()),1)+t(" м"," m")+direction);
-            readings[3].setText(numbers.value(point.speedA,0)+" / "+numbers.value(point.speedB,0)+t(" км/ч"," km/h"));
-            readings[4].setText(numbers.value(point.a.gas*100,0)+" / "+numbers.value(point.b.gas*100,0)+" %");
-            readings[5].setText(numbers.value(point.a.brake*100,0)+" / "+numbers.value(point.b.brake*100,0)+" %");
+            readings[1].setText(Double.isNaN(point.gap()) ? "—" : approx+numbers.signed(point.gap(),3)+t(" с"," s"));
+            double offset=point.offset();
+            String direction=Math.abs(offset)<.05 ? "" : offset>0 ? t(" левее"," left") : t(" правее"," right");
+            readings[2].setText(Double.isNaN(offset) ? "—" : numbers.value(Math.abs(offset),1)+t(" м"," m")+direction);
         } else {
-            readings[1].setText(numbers.lap(point.a.time));
-            readings[2].setText(point.a.gear==0 ? "N" : Integer.toString(point.a.gear));
-            readings[3].setText(numbers.value(point.speedA,0)+t(" км/ч"," km/h"));
-            readings[4].setText(numbers.value(point.a.gas*100,0)+" %");
-            readings[5].setText(numbers.value(point.a.brake*100,0)+" %");
+            readings[1].setText(approx+numbers.lap(point.a.time));
+            double gear=state.data.a.signal(point.a,Signal.GEAR,Double.NaN);
+            readings[2].setText(gear==0 ? "N" : numbers.value(gear,0));
         }
+        readings[3].setText(readSignal(point,Signal.SPEED,1,t(" км/ч"," km/h")));
+        readings[4].setText(readSignal(point,Signal.GAS,100," %"));
+        readings[5].setText(readSignal(point,Signal.BRAKE,100," %"));
         if (rangeChanged && windowSummary!=null) {
             Pair start=state.data.at(state.start),end=state.data.at(state.end);
             String duration=hasReference() ? numbers.signed(end.gap()-start.gap(),3)+t(" с"," s") : numbers.lap(end.a.time-start.a.time);
-            windowSummary.setText((state.section()?t("Отрезок","Section"):t("Круг","Lap"))+"   "+duration);
+            windowSummary.setText((state.section() ? t("Отрезок","Section") : rally ? t("Доп","Stage") : t("Круг","Lap"))+"   "+approx+duration);
         }
+    }
+
+    private String readSignal(Pair point,Signal signal,int factor,String unit) {
+        double a=state.data.a.signal(point.a,signal,point.speedA)*factor;
+        double b=hasReference() ? state.data.b.signal(point.b,signal,point.speedB)*factor : Double.NaN;
+        if (Double.isNaN(a) && Double.isNaN(b)) return "—";
+        return numbers.value(a,0)+(hasReference() ? " / "+numbers.value(b,0) : "")+unit;
     }
 
     private boolean hasReference() { return state.data!=null && state.data.hasReference(); }
@@ -625,20 +639,22 @@ public final class MainActivity extends Activity {
         mapNote.setText(hint);
     }
 
-    private void ibtMenu() {
+    private void telemetryMenu() {
         if (busy) return;
         List<String> labels=new ArrayList<>();
         List<Runnable> actions=new ArrayList<>();
         for (int i=0;i<laps.length;i++) {
             int slot=i;
             Lap lap=laps[i];
-            if (lap==null || lap.optimal) continue;
+            if (lap==null || lap.optimal || !lap.hasAuxiliaryTelemetry()) continue;
             String letter=i==0 ? "A" : "B";
-            labels.add(hasReference() ? t("Открыть IBT для ","Open IBT for ")+letter : t("Открыть IBT","Open IBT"));
+            String format=lap.rally() ? "NGP" : "IBT";
+            String suffix=hasReference() ? " · "+letter : "";
+            labels.add(t("Открыть ","Open ")+format+suffix);
             actions.add(() -> pick(slot==0?IBT_A:IBT_B));
-            if (lap.ibt!=null) {
-                labels.add(hasReference() ? t("Убрать IBT у ","Remove IBT from ")+letter : t("Убрать IBT","Remove IBT"));
-                actions.add(() -> { lap.ibt=null; build(); });
+            if (lap.hasTelemetry()) {
+                labels.add(t("Убрать ","Remove ")+format+suffix);
+                actions.add(() -> { lap.ibt=null; lap.ngp=null; build(); });
             }
         }
         if (actions.isEmpty()) {
@@ -646,7 +662,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton(android.R.string.ok,null).show();
             return;
         }
-        dialog().setTitle(t("Записи IBT","IBT recordings")).setItems(labels.toArray(new String[0]),(d,i) -> actions.get(i).run()).show();
+        dialog().setTitle(t("Записи телеметрии","Telemetry recordings")).setItems(labels.toArray(new String[0]),(d,i) -> actions.get(i).run()).show();
     }
 
     private void pick(int request) {
@@ -687,8 +703,10 @@ public final class MainActivity extends Activity {
         }
         if (request==IBT_A || request==IBT_B) {
             Lap target=laps[request-IBT_A];
-            if (target!=null)
-                submit(() -> readIbt(files.get(0),target), result -> { target.ibt=(IbtLap)result; build(); });
+            if (target!=null && target.rally())
+                submit(() -> readNgp(files.get(0),target),result -> { target.ngp=(NgpTelemetry)result; build(); });
+            else if (target!=null)
+                submit(() -> readIbt(files.get(0),target),result -> { target.ibt=(IbtLap)result; build(); });
             return;
         }
         Lap a=laps[0],b=laps[1];
@@ -714,6 +732,12 @@ public final class MainActivity extends Activity {
 
     private Lap readLap(Uri uri) throws IOException {
         try (InputStream stream=input(uri)) { return Lap.read(stream,name(uri)); }
+    }
+
+    private NgpTelemetry readNgp(Uri uri,Lap target) throws IOException {
+        try (BufferedReader reader=new BufferedReader(new InputStreamReader(input(uri),StandardCharsets.UTF_8),65536)) {
+            return NgpTelemetry.read(reader,name(uri),target);
+        }
     }
 
     private IbtLap readIbt(Uri uri,Lap target) throws IOException {
