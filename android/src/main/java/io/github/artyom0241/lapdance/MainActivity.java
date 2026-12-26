@@ -62,6 +62,8 @@ public final class MainActivity extends Activity {
     private ScrollView primaryScroll,secondaryScroll;
     private TextView windowSummary,mapChoice,mapSelect,chartSelect,mapNote;
     private ProgressBar progress;
+    private RaceReplay replay;
+    private RaceScreen raceScreen;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -178,6 +180,14 @@ public final class MainActivity extends Activity {
                 if (controller!=null) controller.setSystemBarsAppearance(light ? lightBars : 0,lightBars);
             });
         } else getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+
+        if (replay!=null) {
+            boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+            raceScreen=new RaceScreen(this,colors,english,wide||landscape,replay,state.data,state.activeMode(),image,raceScreen,this::closeRace,this::loadPhoto);
+            root.addView(raceScreen,new LinearLayout.LayoutParams(-1,-1));
+            if (raceScreen.wantsPhoto()) loadPhoto();
+            return;
+        }
 
         LinearLayout header=row();
         header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
@@ -301,10 +311,26 @@ public final class MainActivity extends Activity {
         TextView ibt=button("IBT ▾",false,this::ibtMenu);
         ibt.setContentDescription(t("Подключить IBT","Attach IBT")); inline(controls,ibt,5);
         if (state.data!=null) {
+            inline(controls,button(t("Гонка","Race"),true,this::openRace),5);
             inline(controls,button("A ↔ B",false,this::swap),5);
             space(controls); inline(controls,button(t("Весь круг","Full lap"),false,this::full),4);
         }
-        return controls;
+        HorizontalScrollView strip=new HorizontalScrollView(this);
+        strip.setFillViewport(true); strip.setHorizontalScrollBarEnabled(false);
+        strip.addView(controls);
+        return strip;
+    }
+
+    private void openRace() {
+        if (busy || state.data==null) return;
+        replay=new RaceReplay(state.data);
+        build();
+    }
+
+    private void closeRace() {
+        if (replay==null) return;
+        replay.pause(); replay=null; raceScreen=null;
+        build();
     }
 
     private View sectors() {
@@ -428,7 +454,10 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 loadingPhoto=false; image=ready;
-                if (ready!=null) map.photo(ready);
+                if (ready!=null) {
+                    if (raceScreen!=null) raceScreen.photo(ready);
+                    else map.photo(ready);
+                }
                 else Toast.makeText(this,t("Аэрофото не загрузилось","Aerial photo could not be loaded"),Toast.LENGTH_LONG).show();
             });
         });
@@ -570,6 +599,10 @@ public final class MainActivity extends Activity {
     private void done() { busy=false; progress.setVisibility(View.GONE); }
 
     @Override public boolean onKeyDown(int code,KeyEvent event) {
+        if (raceScreen!=null) {
+            if (code==KeyEvent.KEYCODE_ESCAPE) { closeRace(); return true; }
+            return super.onKeyDown(code,event);
+        }
         if (state.data!=null) {
             if (code==KeyEvent.KEYCODE_ESCAPE) {
                 if (state.selecting) state.cancelPreview();
@@ -585,6 +618,16 @@ public final class MainActivity extends Activity {
             }
         }
         return super.onKeyDown(code,event);
+    }
+
+    @Override public void onBackPressed() {
+        if (replay!=null) closeRace();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onPause() {
+        if (raceScreen!=null) raceScreen.pause();
+        super.onPause();
     }
 
     @Override protected void onDestroy() {

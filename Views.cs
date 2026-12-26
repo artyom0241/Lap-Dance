@@ -178,6 +178,7 @@ namespace LapDance
     internal sealed class MapView : CachedPlot
     {
         private readonly Session session;
+        private readonly RaceReplay replay;
         private readonly Func<Point, double> trackAt;
         private PointF center;
         private RectangleF bounds;
@@ -217,9 +218,10 @@ namespace LapDance
             }
         }
 
-        internal MapView(Session session)
+        internal MapView(Session session, RaceReplay replay = null)
         {
             this.session = session;
+            this.replay = replay;
             trackAt = Nearby;
             BackColor = Theme.Plot;
             Cursor = Cursors.Cross;
@@ -229,6 +231,8 @@ namespace LapDance
             session.PreviewChanged += InvalidateCursor;
             session.FocusMap += FitSelection;
         }
+
+        internal void RaceFrame() { InvalidateCursor(); }
 
         private Rectangle Camera
         {
@@ -418,6 +422,12 @@ namespace LapDance
         {
             Comparison data = session.Data;
             if (data == null) return;
+            if (replay != null)
+            {
+                DrawRaceMarker(g, RaceLocation(RouteA, replay.A.Position), Theme.Red, "A", -1);
+                DrawRaceMarker(g, RaceLocation(RouteB, replay.B.Position), Theme.Blue, "B", 1);
+                return;
+            }
             if (session.HasPreview)
             {
                 DrawRoadTint(g, session.PreviewStart, session.PreviewEnd, 116);
@@ -433,6 +443,12 @@ namespace LapDance
             Comparison data = session.Data;
             if (data == null) return Rectangle.Empty;
             PointF[] routeA = RouteA, routeB = RouteB;
+            if (replay != null)
+            {
+                Rectangle markers = BoundsOf(new[] { RaceLocation(routeA, replay.A.Position), RaceLocation(routeB, replay.B.Position) });
+                markers.Inflate(27, 29);
+                return Rectangle.Intersect(ClientRectangle, markers);
+            }
             double ahead = ArrowStation(data.Length);
             Rectangle dirty = BoundsOf(new[] {
                 Screen(data.MapAt(routeA, session.Cursor)), Screen(data.MapAt(routeA, ahead)),
@@ -452,6 +468,28 @@ namespace LapDance
         private double ArrowStation(double length)
         {
             return Math.Min(length, session.Cursor + Math.Min(78, 21 / WorldScale) * 0.87);
+        }
+
+        private PointF RaceLocation(PointF[] route, Sample point)
+        {
+            return Screen(session.Data.MapAt(route, point.Distance));
+        }
+
+        private void DrawRaceMarker(Graphics g, PointF dot, Color color, string letter, int side)
+        {
+            PointF badge = new PointF(dot.X + side * 13, dot.Y - 15);
+            using (Pen leader = Theme.TrackPen(color, 1.5f)) g.DrawLine(leader, dot, badge);
+            using (SolidBrush edge = new SolidBrush(Theme.Plot))
+            using (SolidBrush fill = new SolidBrush(color))
+            {
+                float r = side < 0 ? 6 : 4;
+                g.FillEllipse(edge, dot.X - r - 1, dot.Y - r - 1, 2 * r + 2, 2 * r + 2);
+                g.FillEllipse(fill, dot.X - r, dot.Y - r, 2 * r, 2 * r);
+                g.FillEllipse(fill, badge.X - 9, badge.Y - 9, 18, 18);
+            }
+            using (SolidBrush text = new SolidBrush(Theme.IsLight ? Color.White : Color.FromArgb(15, 18, 24)))
+            using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(letter, Font, text, badge, format);
         }
 
         private static Rectangle BoundsOf(PointF[] path)
@@ -653,6 +691,7 @@ namespace LapDance
                 (e.Button != MouseButtons.Left && e.Button != MouseButtons.Middle && e.Button != MouseButtons.Right)) return;
             if (e.Button == MouseButtons.Left)
             {
+                if (replay != null) return;
                 selectionStart = Nearby(e.Location);
                 if (selectionStart < 0) return;
             }
@@ -697,7 +736,7 @@ namespace LapDance
         {
             base.OnMouseMove(e);
             if (gesture != MouseButtons.None) { UpdateGesture(e.Location); return; }
-            session.Hover(e.Location, trackAt);
+            if (replay == null) session.Hover(e.Location, trackAt);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.4.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
 
 namespace LapDance
 {
@@ -28,7 +28,7 @@ namespace LapDance
         private readonly ToolTip tips = new ToolTip();
         private TableLayoutPanel root, workspace, mapCard, chartCard, mapBody, chartBody;
         private Label trackTitle, positionTitle, windowSummary, mapNote;
-        private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles;
+        private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles, race;
         private FlowLayoutPanel sectors;
         private string directory;
         private bool readingTelemetry;
@@ -131,7 +131,7 @@ namespace LapDance
             header.Margin = new Padding(0, 0, 0, 12);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 477));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 565));
             Label title = Caption("Lap Dance", 21, Theme.Text, true);
             title.BackColor = Color.Transparent;
             title.TextAlign = ContentAlignment.MiddleLeft;
@@ -158,6 +158,13 @@ namespace LapDance
             tips.SetToolTip(swap, swap.AccessibleName);
             swap.Click += delegate { if (laps[0] != null && laps[1] != null) SetLaps(laps[1], laps[0]); };
             actions.Controls.Add(swap);
+            race = ActionButton(Ui.T("Гонка", "Race"), 82);
+            race.Click += delegate {
+                if (session.Data == null || readingTelemetry) return;
+                using (RaceForm replay = new RaceForm(session.Data, map.Mode, Icon))
+                    replay.ShowDialog(this);
+            };
+            actions.Controls.Add(race);
             header.Controls.Add(actions, 2, 0);
             return header;
         }
@@ -361,7 +368,7 @@ namespace LapDance
             return label;
         }
 
-        private static Button ActionButton(string text, int width, bool primary = false)
+        internal static Button ActionButton(string text, int width, bool primary = false)
         {
             return new CapsuleButton {
                 Text = text, Width = width, Height = 34, Font = Theme.Font(9, true), ForeColor = Theme.Text, Primary = primary,
@@ -520,6 +527,7 @@ namespace LapDance
         {
             telemetryFiles.Enabled = !readingTelemetry && session.Data != null && (!laps[0].Optimal || !laps[1].Optimal);
             telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение IBT…", "Reading IBT…") : Ui.T("Данные IBT ▾", "IBT data ▾");
+            race.Enabled = !readingTelemetry && session.Data != null;
         }
 
         private void ApplyMapMode()

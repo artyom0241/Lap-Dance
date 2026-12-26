@@ -166,17 +166,36 @@ final class LapData {
         }
 
         Sample at(double d) {
-            if (d <= 0) return samples[0];
-            if (d >= length) return samples[samples.length - 1];
+            return interpolate(d, false);
+        }
+
+        Sample atTime(double time) {
+            return interpolate(time, true);
+        }
+
+        int sampleBeforeTime(double time) {
+            return sampleBefore(time, true);
+        }
+
+        private int sampleBefore(double value, boolean byTime) {
             int low = 0, high = samples.length - 1;
             while (high - low > 1) {
                 int mid = (low + high) / 2;
-                if (samples[mid].distance <= d) low = mid;
+                double key = byTime ? samples[mid].time : samples[mid].distance;
+                if (key <= value) low = mid;
                 else high = mid;
             }
+            return low;
+        }
+
+        private Sample interpolate(double value, boolean byTime) {
+            if (value <= 0) return samples[0];
+            if (value >= (byTime ? duration : length)) return samples[samples.length - 1];
+            int low = sampleBefore(value, byTime), high = low + 1;
             Sample a = samples[low], b = samples[high];
-            double t = (d - a.distance) / (b.distance - a.distance);
-            return new Sample(d, lerp(a.time,b.time,t), lerp(a.lateral,b.lateral,t), a.yaw + angle(b.yaw-a.yaw)*t,
+            double t = byTime ? (value - a.time) / (b.time - a.time) : (value - a.distance) / (b.distance - a.distance);
+            return new Sample(byTime ? lerp(a.distance,b.distance,t) : value, byTime ? value : lerp(a.time,b.time,t),
+                    lerp(a.lateral,b.lateral,t), a.yaw + angle(b.yaw-a.yaw)*t,
                     lerp(a.gas,b.gas,t), lerp(a.brake,b.brake,t), t < .5 ? a.gear : b.gear);
         }
 

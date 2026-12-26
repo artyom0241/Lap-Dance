@@ -186,21 +186,32 @@ namespace LapDance
 
         internal Sample At(double distance)
         {
-            if (distance <= 0) return Samples[0];
-            if (distance >= Length) return Samples[Samples.Length - 1];
+            return Interpolate(distance, false);
+        }
+
+        internal Sample AtTime(double time)
+        {
+            return Interpolate(time, true);
+        }
+
+        private Sample Interpolate(double value, bool byTime)
+        {
+            if (value <= 0) return Samples[0];
+            if (value >= (byTime ? Duration : Length)) return Samples[Samples.Length - 1];
             int low = 0, high = Samples.Length - 1;
             while (high - low > 1)
             {
                 int mid = (low + high) / 2;
-                if (Samples[mid].Distance <= distance) low = mid;
+                double key = byTime ? Samples[mid].Time : Samples[mid].Distance;
+                if (key <= value) low = mid;
                 else high = mid;
             }
             Sample a = Samples[low], b = Samples[high];
-            double t = (distance - a.Distance) / (b.Distance - a.Distance);
+            double t = byTime ? (value - a.Time) / (b.Time - a.Time) : (value - a.Distance) / (b.Distance - a.Distance);
             return new Sample
             {
-                Distance = distance,
-                Time = a.Time + (b.Time - a.Time) * t,
+                Distance = byTime ? a.Distance + (b.Distance - a.Distance) * t : value,
+                Time = byTime ? value : a.Time + (b.Time - a.Time) * t,
                 Lateral = a.Lateral + (b.Lateral - a.Lateral) * t,
                 Yaw = a.Yaw + Values.Angle(b.Yaw - a.Yaw) * t,
                 Gas = a.Gas + (b.Gas - a.Gas) * t,

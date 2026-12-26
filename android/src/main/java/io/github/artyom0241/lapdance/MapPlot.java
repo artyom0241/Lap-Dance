@@ -16,6 +16,7 @@ import static io.github.artyom0241.lapdance.TrackData.*;
 
 final class MapPlot extends View implements Workspace.Listener {
     private final Workspace state;
+    private final RaceReplay replay;
     private final Colors colors;
     private final boolean english;
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -30,8 +31,12 @@ final class MapPlot extends View implements Workspace.Listener {
     private float baseScale = 1;
 
     MapPlot(Context context, Workspace state, Colors colors, boolean english) {
+        this(context,state,colors,english,null);
+    }
+
+    MapPlot(Context context, Workspace state, Colors colors, boolean english,RaceReplay replay) {
         super(context);
-        this.state = state; this.colors = colors; this.english = english;
+        this.state = state; this.colors = colors; this.english = english; this.replay=replay;
         dp = getResources().getDisplayMetrics().density;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         pen.setStrokeCap(Paint.Cap.ROUND);
@@ -85,6 +90,11 @@ final class MapPlot extends View implements Workspace.Listener {
     }
 
     private void refresh() { dirty = true; postInvalidateOnAnimation(); }
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        background=null; dirty=true;
+    }
 
     private void turn(double value) {
         rotation = angle(value);
@@ -261,6 +271,11 @@ final class MapPlot extends View implements Workspace.Listener {
             fill(0xffffffff); c.drawBitmap(background,0,0,pen);
         }
         if (scene == null) return;
+        if (replay!=null) {
+            raceMarker(c,scene.routeA,replay.a.position.distance,colors.red,"A",-1);
+            raceMarker(c,scene.routeB,replay.b.position.distance,colors.blue,"B",1);
+            return;
+        }
         if (state.selecting) {
             c.save(); transform(c);
             tint(c,state.previewStart,state.previewEnd,112);
@@ -269,6 +284,17 @@ final class MapPlot extends View implements Workspace.Listener {
         }
         marker(c,scene.routeA,colorA());
         marker(c,scene.routeB,colorB());
+    }
+
+    private void raceMarker(Canvas c,Vec[] route,double distance,int color,String letter,int side) {
+        Vec dot=screen(at(route,distance/state.data.length));
+        float x=dot.x+side*13*dp, y=dot.y-15*dp, r=(side<0 ? 6 : 4)*dp;
+        stroke(color,1.5*dp); c.drawLine(dot.x,dot.y,x,y,pen);
+        fill(colors.plot); c.drawCircle(dot.x,dot.y,r+dp,pen);
+        fill(color); c.drawCircle(dot.x,dot.y,r,pen); c.drawCircle(x,y,9*dp,pen);
+        fill(colors.light ? 0xffffffff : 0xff0f1218);
+        pen.setTypeface(Typeface.DEFAULT_BOLD); pen.setTextSize(10*dp); pen.setTextAlign(Paint.Align.CENTER);
+        c.drawText(letter,x,y-(pen.ascent()+pen.descent())/2,pen);
     }
 
     private void marker(Canvas c,Vec[] route,int color) {
@@ -355,7 +381,7 @@ final class MapPlot extends View implements Workspace.Listener {
                 boolean click = !moved && !multi;
                 moved=multi=false;
                 if (state.selecting) state.window(state.previewStart,state.previewEnd,true);
-                else if (click) {
+                else if (click && replay==null) {
                     double p = nearest(e.getX(),e.getY());
                     if (p >= 0) state.point(p,true);
                     performClick();
