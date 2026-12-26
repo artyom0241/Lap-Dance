@@ -2,6 +2,7 @@ package io.github.artyom0241.lapdance;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
@@ -13,6 +14,7 @@ import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -23,6 +25,7 @@ import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.HorizontalScrollView;
@@ -50,9 +53,14 @@ public final class MainActivity extends Activity {
     private final Lap[] laps=new Lap[2];
     private final TextView[] readings=new TextView[6], metricNames=new TextView[6];
     private SharedPreferences settings;
-    private boolean english,light,selectionMode,busy;
+    private boolean english,light,selectionMode,busy,raceOpen;
     private boolean updateStarted,resumed;
+    private boolean updateChecking,updateChecked,updateFailed,manualUpdate;
+    private String installed;
     private ReleaseCheck pendingUpdate;
+    private ReleaseCheck latestRelease;
+    private Dialog settingsWindow;
+    private SettingsPanel settingsPanel;
     private Colors colors;
     private Numbers numbers;
     private TrackData.Navarra navarra;
@@ -68,8 +76,10 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         settings=getSharedPreferences("lap-dance",MODE_PRIVATE);
+        try { installed=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch (PackageManager.NameNotFoundException ignored) { installed="—"; }
         english=settings.getBoolean("english",false); light=settings.getBoolean("light",false);
-        state.mode=settings.getInt("map",Workspace.DIAGRAM)==Workspace.HIDDEN ? Workspace.HIDDEN : Workspace.DIAGRAM;
+        state.mode=settings.getInt("map",Workspace.DIAGRAM)==Workspace.LINES ? Workspace.LINES : Workspace.DIAGRAM;
         try (InputStream diagram=getAssets().open("navarra-speedlong.diagram")) {
             navarra=new TrackData.Navarra(diagram);
         } catch (IOException error) { android.util.Log.e("LapDance","Bundled map could not be loaded",error); }
@@ -79,6 +89,7 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         build();
+        if (settingsWindow!=null) renderSettings();
     }
 
     @Override protected void onResume() {
@@ -86,19 +97,32 @@ public final class MainActivity extends Activity {
         resumed=true;
         if (!updateStarted) {
             updateStarted=true;
-            try {
-                String installed=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
-                new Thread(() -> {
-                    ReleaseCheck update=ReleaseCheck.find(installed);
-                    runOnUiThread(() -> {
-                        if (isDestroyed() || isFinishing()) return;
-                        pendingUpdate=update;
-                        offerUpdate();
-                    });
-                },"Lap Dance update check").start();
-            } catch (PackageManager.NameNotFoundException ignored) { }
+            checkUpdates(false);
         }
         offerUpdate();
+    }
+
+    private void checkUpdates(boolean manual) {
+        if (manual) { manualUpdate=true; pendingUpdate=null; }
+        if (updateChecking) return;
+        updateChecking=true; updateFailed=false;
+        updateSettingsStatus();
+        new Thread(() -> {
+            ReleaseCheck found=null;
+            boolean error=false;
+            try { found=ReleaseCheck.search(installed); }
+            catch (IOException failure) { error=true; }
+            ReleaseCheck update=found;
+            boolean failed=error;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                updateChecking=false; updateFailed=failed; updateChecked=!failed;
+                if (!failed) latestRelease=update;
+                if (!manualUpdate && !failed) pendingUpdate=update;
+                updateSettingsStatus();
+                offerUpdate();
+            });
+        },"Lap Dance update check").start();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -107,20 +131,23 @@ public final class MainActivity extends Activity {
     }
 
     private void offerUpdate() {
-        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || replay!=null || isFinishing()) return;
+        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || raceOpen || settingsWindow!=null || isFinishing()) return;
         ReleaseCheck update=pendingUpdate;
         pendingUpdate=null;
         dialog().setTitle(t("Доступно обновление","Update available"))
                 .setMessage(t("Вышла Lap Dance ","Lap Dance ")+update.version+
                     t(". Скачать новую версию с GitHub?"," is available. Download it from GitHub?"))
-                .setPositiveButton(t("Скачать","Download"),(window,which) -> {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(update.url))); }
-                    catch (ActivityNotFoundException unavailable) {
-                        Toast.makeText(this,t("Не удалось открыть браузер.","Couldn't open the browser."),Toast.LENGTH_LONG).show();
-                    }
-                })
+                .setPositiveButton(t("Скачать","Download"),(window,which) -> openDownload(update))
                 .setNegativeButton(t("Позже","Later"),null)
                 .show();
+    }
+
+    private void openDownload(ReleaseCheck update) {
+        if (update==null) return;
+        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(update.url))); }
+        catch (ActivityNotFoundException unavailable) {
+            Toast.makeText(this,t("Не удалось открыть браузер.","Couldn't open the browser."),Toast.LENGTH_LONG).show();
+        }
     }
 
     private String t(String ru,String en) { return english ? en : ru; }
@@ -221,24 +248,37 @@ public final class MainActivity extends Activity {
             });
         } else getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
 
-        if (replay!=null) {
-            boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
-            raceScreen=new RaceScreen(this,colors,english,wide||landscape,replay,state.data,raceScreen,this::closeRace);
-            root.addView(raceScreen,new LinearLayout.LayoutParams(-1,-1));
-            return;
-        }
-
+        boolean compact=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+        LinearLayout tabs=row();
+        TextView compareTab=button(t("Сравнение","Comparison"),!raceOpen,this::closeRace);
+        Glyph.COMPARE.attach(compareTab); inline(tabs,compareTab,0);
+        TextView raceTab=button(t("Гонка","Race"),raceOpen,this::openRace);
+        Glyph.RACE.attach(raceTab); raceTab.setEnabled(state.data!=null); raceTab.setAlpha(state.data==null ? .55f : 1);
+        inline(tabs,raceTab,6);
         LinearLayout header=row();
         header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
-        header.addView(text("Lap Dance",22,colors.ink,true)); space(header);
+        if (!compact || getResources().getConfiguration().screenWidthDp>=640)
+            header.addView(text("Lap Dance",22,colors.ink,true));
+        if (compact) inline(header,tabs,8);
+        space(header);
         progress=new ProgressBar(this);
         progress.setIndeterminateTintList(ColorStateList.valueOf(colors.accent));
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         header.addView(progress,new LinearLayout.LayoutParams(dp(19),dp(19)));
-        inline(header,button(t("Открыть пару","Open two laps"),true,() -> pick(PAIR)),5);
-        TextView gear=button("⚙",false,this::showSettings);
-        gear.setContentDescription(t("Настройки","Settings")); gear.setTextSize(18);
+        TextView open=button(t("Открыть пару","Open two laps"),true,() -> pick(PAIR));
+        Glyph.FOLDER.attach(open); inline(header,open,5);
+        TextView gear=button("",false,this::showSettings);
+        gear.setMinWidth(dp(44)); gear.setContentDescription(t("Настройки","Settings")); Glyph.SETTINGS.attach(gear);
         inline(header,gear,5); add(root,header,0);
+
+        if (!compact) add(root,tabs,5);
+
+        if (raceOpen) {
+            raceScreen=new RaceScreen(this,colors,english,wide||compact,replay,state.data,state.mode,raceScreen,this::mapMenu);
+            LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(-1,0,1); content.topMargin=dp(5);
+            root.addView(raceScreen,content);
+            return;
+        }
 
         LinearLayout main=column();
         add(main,sessionTitle(),9);
@@ -347,10 +387,10 @@ public final class MainActivity extends Activity {
     private View tools() {
         LinearLayout controls=row();
         mapChoice=button("",false,this::mapMenu); controls.addView(mapChoice);
+        Glyph.LAYERS.attach(mapChoice);
         TextView ibt=button("IBT ▾",false,this::ibtMenu);
         ibt.setContentDescription(t("Подключить IBT","Attach IBT")); inline(controls,ibt,5);
         if (state.data!=null) {
-            inline(controls,button(t("Гонка","Race"),true,this::openRace),5);
             inline(controls,button("A ↔ B",false,this::swap),5);
             space(controls); inline(controls,button(t("Весь круг","Full lap"),false,this::full),4);
         }
@@ -361,14 +401,16 @@ public final class MainActivity extends Activity {
     }
 
     private void openRace() {
-        if (busy || state.data==null) return;
-        replay=new RaceReplay(state.data);
+        if (busy || state.data==null || raceOpen) return;
+        if (replay==null) replay=new RaceReplay(state.data);
+        raceOpen=true;
         build();
     }
 
     private void closeRace() {
-        if (replay==null) return;
-        replay.pause(); replay=null; raceScreen=null;
+        if (!raceOpen) return;
+        raceScreen.pause();
+        raceOpen=false;
         build();
         offerUpdate();
     }
@@ -428,49 +470,60 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        String[] items={t("Тёмная тема","Dark theme"),t("Светлая тема","Light theme"),
-            t("Тёмная палитра","Dark palette"),t("Светлая палитра","Light palette"),t("Язык","Language")};
-        dialog().setTitle(t("Настройки","Settings")).setItems(items,(d,which) -> {
-            if (which<2) applyTheme(which==1);
-            else if (which<4) choosePalette(which==3);
-            else dialog().setTitle(t("Язык","Language")).setSingleChoiceItems(new String[]{"Русский","English"},english?1:0,
-                    (language,index) -> { language.dismiss(); english=index==1; settings.edit().putBoolean("english",english).apply(); build(); }).show();
-        }).show();
+        if (settingsWindow!=null) return;
+        if (raceOpen) raceScreen.pause();
+        settingsWindow=new Dialog(this);
+        settingsWindow.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        settingsWindow.setOnDismissListener(window -> { settingsWindow=null; settingsPanel=null; offerUpdate(); });
+        renderSettings();
+        settingsWindow.show();
+        resizeSettings();
     }
 
-    private void applyTheme(boolean value) {
-        light=value; settings.edit().putBoolean("light",value).apply(); build();
+    private void renderSettings() {
+        int selected=settings.getInt(light ? "lightPalette" : "darkPalette",0);
+        settingsPanel=new SettingsPanel(this,colors,english,selected,(language,theme,palette) -> {
+            english=language; light=theme;
+            SharedPreferences.Editor editor=settings.edit().putBoolean("english",english).putBoolean("light",light);
+            if (palette>=0) editor.putInt(light ? "lightPalette" : "darkPalette",palette);
+            editor.apply();
+            build(); renderSettings();
+        },() -> settingsWindow.dismiss(),() -> checkUpdates(true),() -> openDownload(latestRelease));
+        settingsWindow.setContentView(settingsPanel);
+        updateSettingsStatus();
+        resizeSettings();
     }
 
-    private void choosePalette(boolean bright) {
-        Colors[] options=bright ? Colors.LIGHT : Colors.DARK;
-        String key=bright ? "lightPalette" : "darkPalette";
-        String[] names=new String[options.length];
-        for (int i=0;i<names.length;i++) names[i]=t(options[i].ru,options[i].en);
-        dialog().setTitle(bright ? t("Светлая палитра","Light palette") : t("Тёмная палитра","Dark palette"))
-                .setSingleChoiceItems(names,settings.getInt(key,0),(d,i) -> {
-                    d.dismiss(); settings.edit().putInt(key,i).apply(); applyTheme(bright);
-                }).show();
+    private void resizeSettings() {
+        Window window=settingsWindow.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(android.graphics.Color.TRANSPARENT));
+        int width=Math.min(dp(562),getResources().getDisplayMetrics().widthPixels-dp(24));
+        window.setLayout(width,-2);
+    }
+
+    private void updateSettingsStatus() {
+        if (settingsPanel!=null) settingsPanel.update(installed,latestRelease,updateChecking,updateChecked,updateFailed);
     }
 
     private void mapMenu() {
-        String[] labels={t("Схема","Diagram"),t("Выключить карту","Hide map")};
-        int choice=state.mode==Workspace.HIDDEN ? 1 : 0;
+        String[] labels={t("Схема","Diagram"),t("Без карты","Lines only")};
+        int choice=state.mode==Workspace.LINES ? 1 : 0;
         dialog().setTitle(t("Режим карты","Map mode")).setSingleChoiceItems(labels,choice,(d,i) -> {
             d.dismiss();
-            int mode=i==1 ? Workspace.HIDDEN : Workspace.DIAGRAM;
-            settings.edit().putInt("map",mode).apply(); state.mode(mode); updateMapMode();
+            int mode=i==1 ? Workspace.LINES : Workspace.DIAGRAM;
+            settings.edit().putInt("map",mode).apply(); state.mode(mode);
+            if (raceScreen!=null) raceScreen.mode(mode);
+            updateMapMode();
         }).show();
     }
 
     private void updateMapMode() {
         int mode=state.mode;
-        mapCard.setVisibility(mode==Workspace.HIDDEN ? View.GONE : View.VISIBLE);
-        mapChoice.setText(mode==Workspace.HIDDEN ? t("Карта выкл. ▾","Map off ▾") :
+        mapChoice.setText(mode==Workspace.LINES ? t("Без карты ▾","Lines only ▾") :
             t("Схема ▾","Diagram ▾"));
         String hint=selectionMode ? t("Проведи от начала до конца участка","Drag from the start to the end of a section") :
             t("Палец — сдвиг. Два пальца — масштаб и поворот.","Drag to pan. Pinch or twist with two fingers.");
-        if (state.data!=null && state.data.maps.diagram.labels!=null) hint += t(" · Повороты 1–15"," · Turns 1–15");
+        if (mode==Workspace.DIAGRAM && state.data!=null && state.data.maps.diagram.labels!=null) hint += t(" · Повороты 1–15"," · Turns 1–15");
         else if (state.data!=null && state.data.maps.closureError/state.data.length>.05) hint += t("\nФорма трассы приблизительная.","\nTrack shape is approximate.");
         mapNote.setText(hint);
     }
@@ -582,6 +635,8 @@ public final class MainActivity extends Activity {
         return new Prepared(a,b,a!=null && b!=null ? new Comparison(a,b,navarra) : null);
     }
     private void apply(Prepared ready) {
+        if (raceScreen!=null) raceScreen.pause();
+        raceOpen=false; replay=null; raceScreen=null;
         laps[0]=ready.a; laps[1]=ready.b; state.load(ready.comparison); build();
     }
 
@@ -611,7 +666,7 @@ public final class MainActivity extends Activity {
     private void done() { busy=false; progress.setVisibility(View.GONE); getWindow().getDecorView().post(this::offerUpdate); }
 
     @Override public boolean onKeyDown(int code,KeyEvent event) {
-        if (raceScreen!=null) {
+        if (raceOpen) {
             if (code==KeyEvent.KEYCODE_ESCAPE) { closeRace(); return true; }
             return super.onKeyDown(code,event);
         }
@@ -633,17 +688,18 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (replay!=null) closeRace();
+        if (raceOpen) closeRace();
         else super.onBackPressed();
     }
 
     @Override protected void onPause() {
         resumed=false;
-        if (raceScreen!=null) raceScreen.pause();
+        if (raceOpen && raceScreen!=null) raceScreen.pause();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        if (settingsWindow!=null) { settingsWindow.setOnDismissListener(null); settingsWindow.dismiss(); settingsWindow=null; }
         worker.shutdownNow(); super.onDestroy();
     }
 }

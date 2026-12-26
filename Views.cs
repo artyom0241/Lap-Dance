@@ -190,6 +190,9 @@ namespace LapDance
         private PointF centerAtPress;
         private double rotationAtPress;
         private double selectionStart;
+        private bool linesOnly;
+        internal bool Following { get; private set; }
+        internal event Action FollowChanged;
         internal double ZoomFactor { get { return zoom; } }
 
         private TrackDiagram ActiveDiagram
@@ -203,8 +206,8 @@ namespace LapDance
 
         private PointF[] RouteA { get { return ActiveDiagram == null ? session.Data.RouteA : session.Data.DiagramA; } }
         private PointF[] RouteB { get { return ActiveDiagram == null ? session.Data.RouteB : session.Data.DiagramB; } }
-        private Color LineA { get { return ActiveDiagram == null || Theme.IsLight ? Theme.Red : Theme.Mix(Theme.Red, Color.Black, .24); } }
-        private Color LineB { get { return ActiveDiagram == null || Theme.IsLight ? Theme.Blue : Theme.Mix(Theme.Blue, Color.Black, .29); } }
+        private Color LineA { get { return linesOnly || ActiveDiagram == null || Theme.IsLight ? Theme.Red : Theme.Mix(Theme.Red, Color.Black, .24); } }
+        private Color LineB { get { return linesOnly || ActiveDiagram == null || Theme.IsLight ? Theme.Blue : Theme.Mix(Theme.Blue, Color.Black, .29); } }
 
         private TrackSurface RoadSurface
         {
@@ -231,17 +234,64 @@ namespace LapDance
             session.FocusMap += FitSelection;
         }
 
-        internal void RaceFrame() { InvalidateCursor(); }
+        internal void ShowLinesOnly(bool value)
+        {
+            if (linesOnly == value) return;
+            linesOnly = value;
+            InvalidateLayer();
+        }
+
+        internal void RestoreCamera(MapView previous)
+        {
+            center = previous.center;
+            bounds = previous.bounds;
+            zoom = previous.zoom;
+            SetRotation(previous.rotation);
+            SetFollow(previous.Following);
+            InvalidateLayer();
+        }
+
+        internal void SetFollow(bool follow)
+        {
+            if (replay == null || Following == follow) return;
+            Following = follow;
+            if (follow) RaceFrame(true);
+            if (FollowChanged != null) FollowChanged();
+        }
+
+        internal void RaceFrame(bool snap)
+        {
+            if (!Following || Width < 2 || Height < 2) { InvalidateCursor(); return; }
+            Comparison data = session.Data;
+            PointF a = data.MapAt(RouteA, replay.A.Position.Distance), b = data.MapAt(RouteB, replay.B.Position.Distance);
+            PointF next = new PointF((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+            PointF separation = Rotate(b.X - a.X, b.Y - a.Y);
+            Rectangle view = Camera;
+            double max = Math.Min(view.Width, view.Height) / 190.0;
+            double target = Math.Min(max, Math.Min(view.Width * .72 / Math.Max(1, Math.Abs(separation.X)),
+                view.Height * .72 / Math.Max(1, Math.Abs(separation.Y)))) / BaseScale;
+            double nextZoom = snap || target < zoom ? target : zoom + (target - zoom) * .12;
+            if (center == next && Math.Abs(nextZoom - zoom) < .00001) { InvalidateCursor(); return; }
+            center = next; zoom = nextZoom;
+            InvalidateLayer();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (Following) RaceFrame(true);
+        }
 
         private Rectangle Camera
         {
             get { return new Rectangle(14, 10, Math.Max(1, Width - 28), Math.Max(1, Height - 26)); }
         }
 
-        private double WorldScale
+        private double BaseScale
         {
-            get { return zoom * Math.Min(Camera.Width / Math.Max(1.0, bounds.Width), Camera.Height / Math.Max(1.0, bounds.Height)); }
+            get { return Math.Min(Camera.Width / Math.Max(1.0, bounds.Width), Camera.Height / Math.Max(1.0, bounds.Height)); }
         }
+        private double WorldScale { get { return zoom * BaseScale; } }
 
         internal void FitSelection()
         {
@@ -255,6 +305,7 @@ namespace LapDance
         internal void FitLap()
         {
             if (session.Data == null) return;
+            SetFollow(false);
             SetRotation(0);
             FitRange(0, session.Data.Points.Length - 1);
         }
@@ -335,21 +386,22 @@ namespace LapDance
             }
             Comparison data = session.Data;
             TrackDiagram diagram = ActiveDiagram;
-            if (diagram != null)
+            if (!linesOnly && diagram != null)
             {
                 Color road = Theme.IsLight ? Theme.Mix(Theme.Plot, Theme.Text, .26) : Color.FromArgb(233, 233, 239);
                 using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(diagram.Surface.Asphalt), FillMode.Alternate);
             }
-            else if (data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
-            else
+            else if (!linesOnly && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
+            else if (!linesOnly)
                 using (Pen baseLine = Theme.TrackPen(Theme.Track, 9)) g.DrawLines(baseLine, Project(data.Center));
             if (session.HasSection)
             {
-                DrawRoadTint(g, session.Start, session.End, 69);
+                if (!linesOnly) DrawRoadTint(g, session.Start, session.End, 69);
                 DrawLines(g, Project(RouteA), Project(RouteB), 146);
                 DrawRangeLines(g, session.Start, session.End);
             }
             else DrawLines(g, Project(RouteA), Project(RouteB), 255);
+            if (linesOnly) return;
             if (diagram != null) DrawTurnLabels(g, diagram);
             else
             {
@@ -410,7 +462,7 @@ namespace LapDance
             }
             if (session.HasPreview)
             {
-                DrawRoadTint(g, session.PreviewStart, session.PreviewEnd, 116);
+                if (!linesOnly) DrawRoadTint(g, session.PreviewStart, session.PreviewEnd, 116);
                 DrawRangeLines(g, session.PreviewStart, session.PreviewEnd);
             }
             double ahead = ArrowStation(data.Length);
@@ -437,7 +489,7 @@ namespace LapDance
             if (session.HasPreview)
             {
                 double lo = session.PreviewStart, hi = session.PreviewEnd;
-                dirty = Rectangle.Union(dirty, BoundsOf(RoadSection(lo, hi)));
+                if (!linesOnly) dirty = Rectangle.Union(dirty, BoundsOf(RoadSection(lo, hi)));
                 dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeA, lo, hi)));
                 dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeB, lo, hi)));
             }
@@ -625,7 +677,11 @@ namespace LapDance
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (gesture == MouseButtons.None) ZoomRelative(Math.Pow(1.24, e.Delta / 120.0), e.Location);
+            if (gesture == MouseButtons.None)
+            {
+                SetFollow(false);
+                ZoomRelative(Math.Pow(1.24, e.Delta / 120.0), e.Location);
+            }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -653,6 +709,7 @@ namespace LapDance
             int dx = point.X - press.X, dy = point.Y - press.Y;
             if (!dragged && Math.Abs(dx) + Math.Abs(dy) <= 4) return;
             dragged = true;
+            SetFollow(false);
             if (gesture == MouseButtons.Middle)
             {
                 Cursor = Cursors.SizeAll;

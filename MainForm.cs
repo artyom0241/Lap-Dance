@@ -10,7 +10,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
 
 namespace LapDance
 {
@@ -28,7 +28,11 @@ namespace LapDance
         private readonly Button[] fileButtons = new Button[2];
         private readonly Label[] values = new Label[6];
         private readonly ToolTip tips = new ToolTip();
-        private TableLayoutPanel root, workspace, mapCard, chartCard, mapBody, chartBody;
+        private TableLayoutPanel root, comparisonPage, workspace, mapCard, chartCard, mapBody;
+        private Panel stage;
+        private RacePanel racePanel;
+        private CapsuleButton comparisonTab;
+        private bool raceOpen, manualUpdate;
         private Label trackTitle, positionTitle, windowSummary, mapNote;
         private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles, race;
         private FlowLayoutPanel sectors;
@@ -36,6 +40,8 @@ namespace LapDance
         private bool readingTelemetry;
         private readonly bool checkUpdates;
         private ReleaseCheck pendingUpdate;
+        private ReleaseCheck latestRelease;
+        private Task<ReleaseCheck> releaseTask;
 
         internal MainForm() : this(true) { }
 
@@ -74,10 +80,23 @@ namespace LapDance
         {
             base.OnShown(e);
             if (!checkUpdates) return;
-            ReleaseCheck update = await Task.Run(() => ReleaseCheck.Find(typeof(MainForm).Assembly.GetName().Version));
-            if (IsDisposed || Disposing) return;
-            pendingUpdate = update;
-            OfferUpdate();
+            try
+            {
+                ReleaseCheck update = await CheckRelease(false);
+                if (IsDisposed || Disposing || manualUpdate) return;
+                pendingUpdate = update;
+                OfferUpdate();
+            }
+            catch (IOException) { }
+        }
+
+        private async Task<ReleaseCheck> CheckRelease(bool manual)
+        {
+            if (manual) { manualUpdate = true; pendingUpdate = null; }
+            if (releaseTask == null || releaseTask.IsCompleted)
+                releaseTask = Task.Run(() => ReleaseCheck.Find(typeof(MainForm).Assembly.GetName().Version, true));
+            latestRelease = await releaseTask;
+            return latestRelease;
         }
 
         protected override void OnActivated(EventArgs e)
@@ -88,25 +107,32 @@ namespace LapDance
 
         private void OfferUpdate()
         {
-            if (pendingUpdate == null || IsDisposed || !ContainsFocus) return;
+            if (pendingUpdate == null || IsDisposed || raceOpen || !ContainsFocus) return;
             ReleaseCheck update = pendingUpdate;
             pendingUpdate = null;
             string title = Ui.T("Доступно обновление", "Update available");
             string text = Ui.T("Вышла Lap Dance {0}. Скачать новую версию с GitHub?", "Lap Dance {0} is available. Download it from GitHub?");
             if (MessageBox.Show(this, string.Format(text, update.Version), title, MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            OpenRelease(this, update);
+        }
+
+        internal static void OpenRelease(IWin32Window owner, ReleaseCheck update)
+        {
             try { Process.Start(new ProcessStartInfo(update.Url) { UseShellExecute = true }); }
             catch (Win32Exception)
             {
-                MessageBox.Show(this, Ui.T("Не удалось открыть браузер.", "Couldn't open the browser."), title);
+                MessageBox.Show(owner, Ui.T("Не удалось открыть браузер.", "Couldn't open the browser."));
             }
         }
 
         private void RebuildUi()
         {
             SuspendLayout();
+            RacePanel previous = racePanel;
             if (root != null)
             {
+                if (previous != null) { previous.Pause(); stage.Controls.Remove(previous); }
                 map.Parent.Controls.Remove(map);
                 chart.Parent.Controls.Remove(chart);
                 comparisonCharts.Parent.Controls.Remove(comparisonCharts);
@@ -122,6 +148,13 @@ namespace LapDance
             chart.AccessibleName = Ui.T("Графики телеметрии", "Telemetry charts");
             comparisonCharts.AccessibleName = Ui.T("Расхождение и дельта", "Line difference and lap delta");
             BuildLayout();
+            if (previous != null)
+            {
+                racePanel = new RacePanel(session.Data, preferences.Map, previous);
+                stage.Controls.Add(racePanel);
+                previous.Dispose();
+            }
+            ShowTab(raceOpen);
             WireDrop(this);
             ResumeLayout(true);
             RefreshLaps();
@@ -130,24 +163,38 @@ namespace LapDance
 
         private void BuildLayout()
         {
-            root = Table(1, 5, Theme.Background);
+            root = Table(1, 3, Theme.Background);
             root.Padding = new Padding(23, 13, 23, 8);
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 51));
             Controls.Add(root);
 
             root.Controls.Add(BuildHeader(), 0, 0);
+            FlowLayoutPanel tabs = Flow(FlowDirection.LeftToRight);
+            comparisonTab = ActionButton(Ui.T("Сравнение", "Comparison"), 130, true, Glyph.Compare);
+            comparisonTab.Click += delegate { ShowTab(false); };
+            race = ActionButton(Ui.T("Гонка", "Race"), 102, glyph: Glyph.Race);
+            race.Click += delegate { ShowTab(true); };
+            tabs.Controls.Add(comparisonTab); tabs.Controls.Add(race);
+            root.Controls.Add(tabs, 0, 1);
+            stage = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            root.Controls.Add(stage, 0, 2);
+            comparisonPage = Table(1, 4, Theme.Background);
+            comparisonPage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            comparisonPage.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+            comparisonPage.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+            comparisonPage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            comparisonPage.RowStyles.Add(new RowStyle(SizeType.Absolute, 51));
+            stage.Controls.Add(comparisonPage);
             TableLayoutPanel upload = Table(2, 1, Theme.Background);
             upload.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             upload.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             upload.Controls.Add(BuildFileCard(0), 0, 0);
             upload.Controls.Add(BuildFileCard(1), 1, 0);
-            root.Controls.Add(upload, 0, 1);
-            root.Controls.Add(BuildMetrics(), 0, 2);
+            comparisonPage.Controls.Add(upload, 0, 0);
+            comparisonPage.Controls.Add(BuildMetrics(), 0, 1);
 
             workspace = Table(2, 1, Theme.Background);
             workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
@@ -156,8 +203,28 @@ namespace LapDance
             chartCard = BuildCharts();
             workspace.Controls.Add(mapCard, 0, 0);
             workspace.Controls.Add(chartCard, 1, 0);
-            root.Controls.Add(workspace, 0, 3);
-            root.Controls.Add(BuildFooter(), 0, 4);
+            comparisonPage.Controls.Add(workspace, 0, 2);
+            comparisonPage.Controls.Add(BuildFooter(), 0, 3);
+        }
+
+        private void ShowTab(bool replay)
+        {
+            if (replay && (session.Data == null || readingTelemetry)) return;
+            raceOpen = replay;
+            if (replay && racePanel == null)
+            {
+                racePanel = new RacePanel(session.Data, preferences.Map, null);
+                stage.Controls.Add(racePanel);
+            }
+            if (racePanel != null)
+            {
+                if (!replay) racePanel.Pause();
+                racePanel.Visible = replay;
+            }
+            comparisonPage.Visible = !replay;
+            comparisonTab.Primary = !replay; comparisonTab.Invalidate();
+            ((CapsuleButton)race).Primary = replay; race.Invalidate();
+            if (!replay && pendingUpdate != null) OfferUpdate();
         }
 
         private Control BuildHeader()
@@ -167,7 +234,7 @@ namespace LapDance
             header.Margin = new Padding(0, 0, 0, 12);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 565));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 510));
             Label title = Caption("Lap Dance", 21, Theme.Text, true);
             title.BackColor = Color.Transparent;
             title.TextAlign = ContentAlignment.MiddleLeft;
@@ -180,13 +247,13 @@ namespace LapDance
             FlowLayoutPanel actions = Flow(FlowDirection.RightToLeft);
             actions.BackColor = Color.Transparent;
             actions.Padding = new Padding(0, 10, 0, 0);
-            Button open = ActionButton(Ui.T("Открыть пару", "Open two laps"), 123, true);
+            Button open = ActionButton(Ui.T("Открыть пару", "Open two laps"), 138, true, Glyph.Folder);
             open.Click += delegate { SelectPair(); };
             actions.Controls.Add(open);
-            Button settings = ActionButton(Ui.T("Настройки ▾", "Settings ▾"), 103);
-            settings.Click += delegate { ShowSettings(settings); };
+            Button settings = ActionButton(Ui.T("Настройки", "Settings"), 111, glyph: Glyph.Settings);
+            settings.Click += delegate { ShowSettings(); };
             actions.Controls.Add(settings);
-            mapChoice = ActionButton("", 143);
+            mapChoice = ActionButton("", 143, glyph: Glyph.Layers);
             mapChoice.Click += delegate { ShowMapMenu(); };
             actions.Controls.Add(mapChoice);
             swap = ActionButton("A ↔ B", 84);
@@ -194,13 +261,6 @@ namespace LapDance
             tips.SetToolTip(swap, swap.AccessibleName);
             swap.Click += delegate { if (laps[0] != null && laps[1] != null) SetLaps(laps[1], laps[0]); };
             actions.Controls.Add(swap);
-            race = ActionButton(Ui.T("Гонка", "Race"), 82);
-            race.Click += delegate {
-                if (session.Data == null || readingTelemetry) return;
-                using (RaceForm replay = new RaceForm(session.Data, Icon))
-                    replay.ShowDialog(this);
-            };
-            actions.Controls.Add(race);
             header.Controls.Add(actions, 2, 0);
             return header;
         }
@@ -327,9 +387,7 @@ namespace LapDance
             head.Controls.Add(telemetryFiles, 1, 0);
             card.Controls.Add(head, 0, 0);
 
-            chartBody = Table(1, 2, Theme.Border, 9, false);
-            chartBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            chartBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+            TableLayoutPanel chartBody = Table(1, 1, Theme.Border, 9, false);
             chartBody.Controls.Add(chart, 0, 0);
             card.Controls.Add(chartBody, 0, 1);
             card.Controls.Add(NoteLabel(Ui.T("Выдели участок на графике. Клик закрепляет точку, Esc снимает фиксацию.",
@@ -404,54 +462,19 @@ namespace LapDance
             return label;
         }
 
-        internal static Button ActionButton(string text, int width, bool primary = false)
+        internal static CapsuleButton ActionButton(string text, int width, bool primary = false, Glyph glyph = Glyph.None)
         {
             return new CapsuleButton {
-                Text = text, Width = width, Height = 34, Font = Theme.Font(9, true), ForeColor = Theme.Text, Primary = primary,
+                Text = text, Width = width, Height = 34, Font = Theme.Font(9, true), ForeColor = Theme.Text, Primary = primary, Glyph = glyph,
                 UseVisualStyleBackColor = false, UseMnemonic = false, Margin = new Padding(3, 0, 3, 0)
             };
         }
 
-        private void ShowSettings(Button anchor)
+        private void ShowSettings()
         {
-            ContextMenuStrip menu = NewMenu();
-            ToolStripMenuItem theme = new ToolStripMenuItem(Ui.T("Тема", "Theme"));
-            theme.DropDownItems.Add(MenuItem(Ui.T("Тёмная", "Dark"), !preferences.Light, true, delegate { SetPreferences(preferences.English, false); }));
-            theme.DropDownItems.Add(MenuItem(Ui.T("Светлая", "Light"), preferences.Light, true, delegate { SetPreferences(preferences.English, true); }));
-            ToolStripMenuItem language = new ToolStripMenuItem(Ui.T("Язык", "Language"));
-            language.DropDownItems.Add(MenuItem("Русский", !preferences.English, true, delegate { SetPreferences(false, preferences.Light); }));
-            language.DropDownItems.Add(MenuItem("English", preferences.English, true, delegate { SetPreferences(true, preferences.Light); }));
-            menu.Items.Add(theme);
-            menu.Items.Add(PaletteMenu(false));
-            menu.Items.Add(PaletteMenu(true));
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(language);
-            menu.Show(anchor, 0, anchor.Height);
-        }
-
-        private ToolStripMenuItem PaletteMenu(bool light)
-        {
-            ToolStripMenuItem group = new ToolStripMenuItem(light ? Ui.T("Светлая палитра", "Light palette") : Ui.T("Тёмная палитра", "Dark palette"));
-            string current = light ? preferences.LightPalette : preferences.DarkPalette;
-            foreach (Palette palette in light ? Palette.Light : Palette.Dark)
-            {
-                Palette choice = palette;
-                ToolStripMenuItem option = MenuItem(Ui.T(choice.Russian, choice.English), preferences.Light == light && choice.Id == current,
-                    true, delegate { SetPreferences(preferences.English, light, choice.Id); });
-                Bitmap swatch = new Bitmap(20, 14);
-                using (Graphics g = Graphics.FromImage(swatch))
-                using (SolidBrush accent = new SolidBrush(choice.Accent))
-                using (Pen border = new Pen(Theme.Muted))
-                {
-                    g.Clear(choice.Background);
-                    g.FillRectangle(accent, 10, 1, 9, 12);
-                    g.DrawRectangle(border, 0, 0, 19, 13);
-                }
-                option.Image = swatch;
-                option.Disposed += delegate { swatch.Dispose(); };
-                group.DropDownItems.Add(option);
-            }
-            return group;
+            if (racePanel != null) racePanel.Pause();
+            using (SettingsForm settings = new SettingsForm(preferences, SetPreferences, () => CheckRelease(true), latestRelease))
+                settings.ShowDialog(this);
         }
 
         internal void SetPreferences(bool english, bool light, string paletteId = null)
@@ -489,7 +512,7 @@ namespace LapDance
         {
             ContextMenuStrip menu = NewMenu();
             menu.Items.Add(MenuItem(Ui.T("Схема", "Diagram"), preferences.Map == TrackMode.Diagram, true, delegate { ChooseMap(TrackMode.Diagram); }));
-            menu.Items.Add(MenuItem(Ui.T("Выключить карту", "Hide map"), preferences.Map == TrackMode.Off, true, delegate { ChooseMap(TrackMode.Off); }));
+            menu.Items.Add(MenuItem(Ui.T("Без карты", "Lines only"), preferences.Map == TrackMode.Off, true, delegate { ChooseMap(TrackMode.Off); }));
             menu.Show(mapChoice, 0, mapChoice.Height);
         }
 
@@ -567,17 +590,9 @@ namespace LapDance
         private void ApplyMapMode()
         {
             TrackMode effective = preferences.Map;
-            bool hidden = effective == TrackMode.Off;
-            workspace.ColumnStyles[0].SizeType = hidden ? SizeType.Absolute : SizeType.Percent;
-            workspace.ColumnStyles[0].Width = hidden ? 0 : 48;
-            mapCard.Visible = !hidden;
-            chartCard.Margin = new Padding(hidden ? 0 : 6, 0, 0, 0);
-            TableLayoutPanel owner = hidden ? chartBody : mapBody;
-            chartBody.RowStyles[0].Height = hidden ? 71 : 100;
-            chartBody.RowStyles[1].SizeType = hidden ? SizeType.Percent : SizeType.Absolute;
-            chartBody.RowStyles[1].Height = hidden ? 29 : 0;
-            if (comparisonCharts.Parent != owner) owner.Controls.Add(comparisonCharts, 0, 1);
-            mapChoice.Text = effective == TrackMode.Off ? Ui.T("Карта выкл. ▾", "Map off ▾") :
+            map.ShowLinesOnly(effective == TrackMode.Off);
+            if (racePanel != null) racePanel.SetMapMode(effective);
+            mapChoice.Text = effective == TrackMode.Off ? Ui.T("Без карты ▾", "Lines only ▾") :
                 Ui.T("Карта-схема ▾", "Track diagram ▾");
             UpdateMapNote();
         }
@@ -640,6 +655,12 @@ namespace LapDance
         private void SetLaps(Lap a, Lap b)
         {
             Comparison comparison = a != null && b != null ? new Comparison(a, b) : null;
+            if (racePanel != null)
+            {
+                ShowTab(false);
+                racePanel.Dispose();
+                racePanel = null;
+            }
             laps[0] = a;
             laps[1] = b;
             session.Replace(comparison);
@@ -689,7 +710,7 @@ namespace LapDance
             string hint = Ui.T("ЛКМ вдоль траектории выделяет участок. Зажми колёсико для сдвига. Веди мышь с ПКМ влево или вправо для поворота. Прокрутка меняет масштаб.",
                 "Left-drag along a line to select. Middle-drag to pan. Hold the right button and drag sideways to rotate. Scroll to zoom.");
             mapNote.Text = Ui.T("ЛКМ — участок · СКМ — сдвиг · ПКМ — поворот", "LMB selects · MMB pans · RMB rotates");
-            if (detailed && data.DetailedMap.Diagram != null)
+            if (preferences.Map == TrackMode.Diagram && detailed && data.DetailedMap.Diagram != null)
             {
                 mapNote.Text += Ui.T("  |  Повороты 1–15", "  |  Turns 1–15");
                 hint += "\n" + Ui.T("Схема привязана к дистанции круга. Геометрия поворотов условная.",
@@ -790,6 +811,11 @@ namespace LapDance
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {
             if (key == (Keys.Control | Keys.O)) { SelectPair(); return true; }
+            if (raceOpen)
+            {
+                if (key == Keys.Escape) { ShowTab(false); return true; }
+                return base.ProcessCmdKey(ref message, key);
+            }
             if (session.Data != null)
             {
                 if (key == Keys.Escape)

@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace LapDance
 {
-    internal sealed class RaceForm : Form
+    internal sealed class RacePanel : UserControl
     {
         private static readonly double[] Rates = { .5, 1, 2, 4 };
         private readonly Session session;
@@ -16,29 +16,22 @@ namespace LapDance
         private readonly Timer timer = new Timer { Interval = 16 };
         private readonly TrackBar timeline;
         private readonly Label timing;
-        private readonly Button play, rate;
+        private readonly CapsuleButton play, follow;
+        private readonly Button rate;
         private int speed = 1, previousTenth = -1;
         private bool scrubbing, resume;
 
-        internal RaceForm(Comparison data, Icon icon)
+        internal RacePanel(Comparison data, TrackMode mode, RacePanel previous)
         {
             session = new Session(this);
-            replay = new RaceReplay(data);
-            Text = "Lap Dance · " + Ui.T("Гонка", "Race");
-            Icon = icon;
+            replay = previous == null ? new RaceReplay(data) : previous.replay;
+            speed = Array.IndexOf(Rates, replay.Rate);
+            Dock = DockStyle.Fill;
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
             Font = Theme.Font(10);
-            StartPosition = FormStartPosition.CenterParent;
-            Rectangle available = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Size = new Size(Math.Min(1230, available.Width - 20), Math.Min(815, available.Height - 20));
-            MinimumSize = new Size(Math.Min(690, available.Width), Math.Min(510, available.Height));
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96, 96);
-            KeyPreview = true;
 
             TableLayoutPanel root = Grid(1, 3, Theme.Background);
-            root.Padding = new Padding(12);
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 81));
@@ -46,18 +39,18 @@ namespace LapDance
 
             TableLayoutPanel header = Grid(2, 1, Theme.Surface);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 249));
             Label title = LabelFor(Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay"), 15);
             title.Padding = new Padding(11, 0, 0, 0);
             header.Controls.Add(title, 0, 0);
             FlowLayoutPanel mapActions = Actions(FlowDirection.RightToLeft);
             header.Controls.Add(mapActions, 1, 0);
-            Button close = MainForm.ActionButton(Ui.T("К сравнению", "Back to comparison"), 132);
-            close.Click += delegate { Close(); };
-            mapActions.Controls.Add(close);
-            Button fit = MainForm.ActionButton(Ui.T("Вся карта", "Fit map"), 80);
+            Button fit = MainForm.ActionButton(Ui.T("Вся трасса", "Fit track"), 116, glyph: Glyph.Fit);
             fit.Click += delegate { map.FitLap(); };
             mapActions.Controls.Add(fit);
+            follow = MainForm.ActionButton(Ui.T("Слежение", "Follow"), 107, glyph: Glyph.Follow);
+            follow.Click += delegate { map.SetFollow(!map.Following); };
+            mapActions.Controls.Add(follow);
             root.Controls.Add(header, 0, 0);
 
             TableLayoutPanel workspace = Grid(2, 1, Theme.Background);
@@ -75,6 +68,10 @@ namespace LapDance
             mapCard.Controls.Add(attribution, 0, 1);
             workspace.Controls.Add(mapCard, 0, 0);
             session.Replace(data);
+            map.ShowLinesOnly(mode == TrackMode.Off);
+            if (previous != null) map.RestoreCamera(previous.map);
+            map.FollowChanged += UpdateFollow;
+            UpdateFollow();
 
             TableLayoutPanel inputs = Grid(1, 2, Theme.Background);
             inputs.Margin = new Padding(8, 0, 0, 0);
@@ -91,15 +88,15 @@ namespace LapDance
             transport.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             transport.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             TableLayoutPanel controls = Grid(2, 1, Theme.Surface);
-            controls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 264));
+            controls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 285));
             controls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             FlowLayoutPanel actions = Actions(FlowDirection.LeftToRight);
             actions.Padding = new Padding(6, 4, 0, 0);
-            play = MainForm.ActionButton("", 92, true);
+            play = MainForm.ActionButton("", 93, true, Glyph.Play);
             play.Click += delegate { TogglePlay(); };
-            Button restart = MainForm.ActionButton(Ui.T("К старту", "To start"), 88);
+            Button restart = MainForm.ActionButton(Ui.T("К старту", "To start"), 96, glyph: Glyph.Restart);
             restart.Click += delegate { replay.Seek(0); DrawFrame(true); };
-            rate = MainForm.ActionButton("", 55);
+            rate = MainForm.ActionButton("", 69, glyph: Glyph.Clock);
             rate.Click += delegate { ChangeRate(); };
             actions.Controls.Add(play); actions.Controls.Add(restart); actions.Controls.Add(rate);
             controls.Controls.Add(actions, 0, 0);
@@ -130,6 +127,21 @@ namespace LapDance
             DrawFrame(true);
         }
 
+        internal void SetMapMode(TrackMode mode) { map.ShowLinesOnly(mode == TrackMode.Off); }
+
+        internal void Pause()
+        {
+            replay.Pause(); resume = false;
+            DrawFrame(true);
+        }
+
+        private void UpdateFollow()
+        {
+            follow.Primary = map.Following;
+            follow.AccessibleDescription = map.Following ? Ui.T("Включено", "On") : Ui.T("Выключено", "Off");
+            follow.Invalidate();
+        }
+
         private void TogglePlay()
         {
             if (replay.Playing) replay.Pause();
@@ -155,13 +167,14 @@ namespace LapDance
         private void DrawFrame(bool force)
         {
             if (timer.Enabled != replay.Playing) timer.Enabled = replay.Playing;
-            map.RaceFrame();
+            map.RaceFrame(force);
             hudA.Invalidate(); hudB.Invalidate();
             int tick = (int)(replay.Elapsed * 10);
             if (!force && replay.Playing && tick == previousTenth) return;
             previousTenth = tick;
             if (!scrubbing) timeline.Value = (int)Math.Round(replay.Elapsed / replay.Duration * timeline.Maximum);
             play.Text = replay.Playing ? Ui.T("Пауза", "Pause") : Ui.T("Старт", "Play");
+            play.Glyph = replay.Playing ? Glyph.Pause : Glyph.Play;
             rate.Text = Rates[speed].ToString("0.#", CultureInfo.InvariantCulture) + "×";
             timing.Text = RaceTime(replay.Elapsed) + " / " + RaceTime(replay.Duration) +
                 "     ·     Δ A − B   " + Values.Signed(replay.Gap, 2) + Ui.T(" с", " s");
@@ -175,7 +188,6 @@ namespace LapDance
 
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {
-            if (key == Keys.Escape) { Close(); return true; }
             if (key == Keys.Space && !(ActiveControl is Button)) { TogglePlay(); return true; }
             return base.ProcessCmdKey(ref message, key);
         }

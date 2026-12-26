@@ -75,7 +75,7 @@ namespace LapDance
             return request;
         }
 
-        internal static ReleaseCheck Find(Version installed)
+        internal static ReleaseCheck Find(Version installed, bool reportFailure = false)
         {
             Version current = new Version(installed.Major, installed.Minor, installed.Build);
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -100,9 +100,12 @@ namespace LapDance
                 }))
                     return FromFeed(reader, current, AssetExists);
             }
-            catch (WebException) { return null; }
-            catch (IOException) { return null; }
-            catch (XmlException) { return null; }
+            catch (Exception failure)
+            {
+                if (!(failure is WebException || failure is IOException || failure is XmlException)) throw;
+                if (reportFailure) throw new IOException("GitHub release check failed.", failure);
+                return null;
+            }
         }
 
         internal static ReleaseCheck FromFeed(XmlReader reader, Version current, Func<string, bool> exists)

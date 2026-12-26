@@ -2,11 +2,11 @@
 
 Windows-приложение для сравнения двух кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3 с одной конфигурации трассы и с одинаковой разметкой секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.1.1)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.0)
 
 Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
 
-При запуске приложение проверяет релизы GitHub и предлагает скачать версию новее установленной. Кнопка в уведомлении открывает скачивание в браузере.
+При запуске приложение проверяет релизы GitHub и предлагает скачать версию новее установленной. Проверку можно запустить вручную в **Настройки → Обновления**. Кнопка обновления открывает скачивание в браузере.
 
 ## Круги и управление
 
@@ -25,16 +25,16 @@ Windows-приложение для сравнения двух кругов iRa
 
 Открой два круга, нажми **Гонка**, затем **Старт**. Маркеры A и B едут с общего старта каждый по времени своего круга. Маркер финишировавшего остаётся на финише, пока второй заканчивает круг. Дельта A − B сравнивает время прохождения общей точки, до которой доехали оба.
 
+Повтор открывается во вкладке **Гонка**. Режим **Слежение** держит обе машины в кадре с запасом. **Вся трасса** возвращает обзор, ручной сдвиг или поворот отключают слежение.
+
 Поставь повтор на паузу, перемотай ползунком или выбери скорость от 0,5× до 4×. У каждого пилота свой дисплей газа и тормоза за последние четыре секунды, скорости и передачи. Соответствующая запись IBT добавляет угол руля и обороты.
 
 ## Внешний вид и карта
 
 В меню **Настройки** можно менять тему, палитру и язык. Тёмные палитры — янтарная, GitHub Dark, Nord, Dracula и Tokyo Night. Светлые — GitHub Light, Solarized Light, Nord Snow, Rosé Pine Dawn и Catppuccin Latte. Приложение запоминает последнюю палитру каждой темы, язык и режим карты в `%LOCALAPPDATA%\LapDance\preferences.ini`.
 
-Меню карты позволяет показать схему или убрать карту, чтобы расширить графики.
-
 - **Схема** показывает оцифрованный контур с номерами поворотов 1–15. Контур привязан к дистанции круга, чтобы совместить его с обеими траекториями и выделением на графиках.
-- **Выключить карту** разворачивает графики на всю ширину.
+- **Без карты** оставляет две траектории и маркеры на чистом фоне.
 
 Номерная схема **Navarra Speed Circuit** (`navarra\speedlong`) привязана к дистанции круга. Геометрия контура условная, а разница между траекториями вычисляется по поперечным смещениям в BLAP/OLAP. Для других трасс форма круга восстанавливается по курсу машины.
 
@@ -42,7 +42,7 @@ Windows-приложение для сравнения двух кругов iRa
 
 ## English quick start
 
-Use **Open two laps** to choose matching iRacing lap files. Hover over a trace or chart to see the shared position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme and language. The map menu switches between **Diagram** and **Hide map**.
+Use **Open two laps** to choose matching iRacing lap files. Hover over a trace or chart to see the shared position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme, palette, and language and checks for updates. The map menu switches between **Diagram** and **Lines only**. Open the **Race** tab and enable **Follow** to keep both laps in view.
 
 ## Сборка
 

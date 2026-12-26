@@ -90,6 +90,11 @@ final class ReleaseCheck implements Comparable<ReleaseCheck> {
     }
 
     static ReleaseCheck find(String installed) {
+        try { return search(installed); }
+        catch (IOException ignored) { return null; }
+    }
+
+    static ReleaseCheck search(String installed) throws IOException {
         if (installed==null || !VERSION.matcher(installed).matches()) return null;
         try {
             byte[] json=read(API,"application/vnd.github+json");
@@ -98,7 +103,9 @@ final class ReleaseCheck implements Comparable<ReleaseCheck> {
         // Keep checking public releases when GitHub rate-limits the API.
         try (InputStream feed=new java.io.ByteArrayInputStream(read(REPO+"/releases.atom","application/atom+xml"))) {
             for (ReleaseCheck item : fromFeed(feed,installed)) if (assetExists(item.url)) return item;
-        } catch (IOException | XmlPullParserException ignored) { }
+        } catch (XmlPullParserException failure) {
+            throw new IOException("GitHub release feed unavailable",failure);
+        }
         return null;
     }
 

@@ -22,19 +22,21 @@ final class RaceScreen extends LinearLayout {
     private final MapPlot map;
     private final RaceHud a,b;
     private final SeekBar timeline;
-    private final TextView play,rate,time;
+    private final TextView play,rate,time,follow;
     private final Runnable frame=this::advance;
     private boolean scrubbing,resume;
+    private Glyph playIcon;
     private int speed=1,previous=-1;
 
     RaceScreen(Context context,Colors colors,boolean english,boolean wide,RaceReplay replay,
-               LapData.Comparison data,RaceScreen previousScreen,Runnable leave) {
+               LapData.Comparison data,int mode,RaceScreen previousScreen,Runnable chooseMap) {
         super(context);
         this.colors=colors; this.english=english; this.replay=replay;
         numbers=new Numbers(english);
         for (int i=0; i<RATES.length; i++) if (RATES[i]==replay.rate()) speed=i;
         setOrientation(VERTICAL);
         mapState=new Workspace();
+        mapState.mode=mode;
         mapState.load(data);
         map=new MapPlot(context,mapState,colors,english,replay);
         if (previousScreen!=null) map.restore(previousScreen.map);
@@ -43,18 +45,27 @@ final class RaceScreen extends LinearLayout {
         LinearLayout header=panel(HORIZONTAL,5);
         TextView title=text(t("Гонка","Race"),19,colors.ink,true);
         header.addView(title,new LayoutParams(0,-2,1));
-        chip(header,button(t("Вся карта","Fit map"),false,map::fitWhole),4);
-        chip(header,button(t("Назад","Back"),false,leave),4);
+        TextView layers=button("",false,chooseMap);
+        layers.setContentDescription(t("Режим карты","Map mode")); Glyph.LAYERS.attach(layers);
+        chip(header,layers,4);
+        TextView fit=button(t("Вся трасса","Fit track"),false,map::fitWhole);
+        Glyph.FIT.attach(fit); chip(header,fit,4);
+        follow=button(t("Слежение","Follow"),false,() -> map.follow(!map.following()));
+        map.followChanged=this::showFollow;
+        showFollow();
+        chip(header,follow,4);
         addView(header,new LayoutParams(-1,-2));
 
         LinearLayout playback=panel(VERTICAL,5), buttons=new LinearLayout(context);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         play=button("",true,this::toggle);
         chip(buttons,play,0);
-        chip(buttons,button(t("К старту","To start"),false,() -> { replay.seek(0); redraw(true); }),4);
+        TextView restart=button(t("К старту","To start"),false,() -> { replay.seek(0); redraw(true); });
+        Glyph.RESTART.attach(restart); chip(buttons,restart,4);
         rate=button("",false,() -> {
             speed=(speed+1)%RATES.length; replay.rate(RATES[speed]); redraw(true);
         });
+        Glyph.CLOCK.attach(rate);
         chip(buttons,rate,4);
         time=text("",12,colors.ink,true);
         time.setGravity(wide ? Gravity.END|Gravity.CENTER_VERTICAL : Gravity.CENTER);
@@ -117,7 +128,17 @@ final class RaceScreen extends LinearLayout {
 
 
 
-    void pause() { replay.pause(); redraw(true); }
+    void pause() { replay.pause(); resume=false; redraw(true); }
+
+    void mode(int mode) { mapState.mode(mode); }
+
+    private void showFollow() {
+        boolean on=map.following();
+        follow.setSelected(on);
+        follow.setTextColor(on ? colors.accentInk : colors.ink);
+        buttonBackground(follow,on);
+        Glyph.FOLLOW.attach(follow);
+    }
 
     private void toggle() {
         if (replay.playing) replay.pause();
@@ -128,12 +149,14 @@ final class RaceScreen extends LinearLayout {
     private void advance() { replay.advance(); redraw(false); }
 
     private void redraw(boolean force) {
-        map.invalidate(); a.invalidate(); b.invalidate();
+        map.raceFrame(force); a.invalidate(); b.invalidate();
         int tenth=(int)(replay.elapsed*10);
         if (force || !replay.playing || tenth!=previous) {
             previous=tenth;
             if (!scrubbing) timeline.setProgress((int)Math.round(timeline.getMax()*replay.elapsed/replay.duration));
             play.setText(replay.playing ? t("Пауза","Pause") : t("Старт","Play"));
+            Glyph icon=replay.playing ? Glyph.PAUSE : Glyph.PLAY;
+            if (playIcon!=icon) { playIcon=icon; icon.attach(play); }
             rate.setText((speed==0 ? "0.5" : Integer.toString((int)RATES[speed]))+"×");
             time.setText(formatTime(replay.elapsed)+" / "+formatTime(replay.duration)+
                 "    ·    Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s"));
@@ -185,16 +208,21 @@ final class RaceScreen extends LinearLayout {
     }
 
     private TextView button(String label,boolean primary,Runnable click) {
-        int fill=primary ? colors.accent : colors.raised, ink=primary ? colors.accentInk : colors.ink;
+        int ink=primary ? colors.accentInk : colors.ink;
         TextView button=text(label,12,ink,true);
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(48)); button.setMinWidth(dp(48));
         button.setPadding(dp(10),0,dp(10),0);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(Colors.alpha(ink,45)),
-            shape(fill,24,0),shape(0xffffffff,24,0)));
+        buttonBackground(button,primary);
         button.setFocusable(true);
         button.setOnClickListener(view -> click.run());
         return button;
+    }
+
+    private void buttonBackground(TextView button,boolean primary) {
+        int fill=primary ? colors.accent : colors.raised, ink=primary ? colors.accentInk : colors.ink;
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(Colors.alpha(ink,45)),
+            shape(fill,24,0),shape(0xffffffff,24,0)));
     }
 
     private void chip(LinearLayout line,View button,int margin) {

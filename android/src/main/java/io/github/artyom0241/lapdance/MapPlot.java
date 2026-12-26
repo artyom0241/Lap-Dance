@@ -25,6 +25,8 @@ final class MapPlot extends View implements Workspace.Listener {
     private Scene scene;
     private double centerX, centerY, scale = 1, rotation, cos = 1, sin;
     private boolean dirty = true, navigated, selecting, moved, multi;
+    private boolean following;
+    Runnable followChanged;
     private float downX, downY, lastX, lastY, span, fingerAngle;
     private double first;
     private float baseScale = 1;
@@ -48,6 +50,7 @@ final class MapPlot extends View implements Workspace.Listener {
     void selection(boolean on) { selecting = on; }
     void fitWhole() {
         if (state.data == null) return;
+        follow(false);
         turn(0);
         fit(0,state.data.length);
     }
@@ -57,14 +60,16 @@ final class MapPlot extends View implements Workspace.Listener {
         centerX = other.centerX; centerY = other.centerY;
         scale = other.scale; baseScale = other.baseScale;
         turn(other.rotation); navigated = other.navigated;
+        following=other.following;
         refresh();
     }
 
     @Override public void changed(int flags) {
-        if ((flags & (Workspace.DATA | Workspace.MODE)) != 0) {
+        if ((flags & Workspace.DATA) != 0) {
             sceneChanged();
             if (scene != null) fit(state.start,state.end);
-        } else if ((flags & Workspace.RANGE) != 0) {
+        } else if ((flags & Workspace.MODE) != 0) refresh();
+        else if ((flags & Workspace.RANGE) != 0) {
             if (state.focusMap()) fit(state.start,state.end);
             else refresh();
         } else postInvalidateOnAnimation();
@@ -85,6 +90,33 @@ final class MapPlot extends View implements Workspace.Listener {
         background = null;
         if (scene != null && !navigated) fit(state.start,state.end);
         else refresh();
+        if (following) raceFrame(true);
+    }
+
+    boolean following() { return following; }
+
+    void follow(boolean value) {
+        if (replay==null || following==value) return;
+        following=value;
+        if (following) raceFrame(true);
+        else refresh();
+        if (followChanged!=null) followChanged.run();
+    }
+
+    void raceFrame(boolean snap) {
+        int w=getWidth(),h=getHeight();
+        if (following && scene!=null && w>1 && h>1) {
+            double length=state.data.length;
+            Vec a=at(scene.routeA,replay.a.position.distance/length),b=at(scene.routeB,replay.b.position.distance/length);
+            centerX=(a.x+b.x)*.5; centerY=(a.y+b.y)*.5;
+            double dx=b.x-a.x, dy=b.y-a.y;
+            double wSafe=Math.min(w*.72,Math.max(1,w-50*dp)),hSafe=Math.min(h*.72,Math.max(1,h-50*dp));
+            double target=Math.min(Math.min(w,h)/190.0,Math.min(wSafe/Math.max(1,Math.abs(dx*cos-dy*sin)),
+                hSafe/Math.max(1,Math.abs(dx*sin+dy*cos))));
+            scale=snap || target<scale ? target : scale+(target-scale)*.12;
+            navigated=true;
+        }
+        postInvalidateOnAnimation();
     }
 
     private void refresh() { dirty = true; postInvalidateOnAnimation(); }
@@ -160,11 +192,11 @@ final class MapPlot extends View implements Workspace.Listener {
     }
 
     private int colorA() {
-        return scene.labels != null && !colors.light ? Colors.mix(colors.red,0xff000000,.24) : colors.red;
+        return state.mode!=Workspace.LINES && scene.labels != null && !colors.light ? Colors.mix(colors.red,0xff000000,.24) : colors.red;
     }
 
     private int colorB() {
-        return scene.labels != null && !colors.light ? Colors.mix(colors.blue,0xff000000,.29) : colors.blue;
+        return state.mode!=Workspace.LINES && scene.labels != null && !colors.light ? Colors.mix(colors.blue,0xff000000,.29) : colors.blue;
     }
 
     private void lines(Canvas canvas,Path a,Path b,int alpha) {
@@ -202,21 +234,23 @@ final class MapPlot extends View implements Workspace.Listener {
             return;
         }
         canvas.save(); transform(canvas);
-        if (scene.left != null) {
+        boolean linesOnly=state.mode==Workspace.LINES;
+        if (!linesOnly && scene.left != null) {
             fill(colors.light ? Colors.mix(colors.plot,colors.ink,.25) : 0xffe9e9ef);
             canvas.drawPath(road,pen);
-        } else {
+        } else if (!linesOnly) {
             Path center = new Path();
             line(center,scene.center,0,1);
             stroke(Colors.mix(colors.plot,colors.muted,.28),8.5*dp/scale);
             canvas.drawPath(center,pen);
         }
         if (state.section()) {
-            tint(canvas,state.start,state.end,68);
+            if (!linesOnly) tint(canvas,state.start,state.end,68);
             lines(canvas,routeA,routeB,128);
             activeLines(canvas,state.start,state.end);
         } else lines(canvas,routeA,routeB,255);
         canvas.restore();
+        if (linesOnly) return;
 
         fill(colors.ink);
         pen.setTypeface(Typeface.DEFAULT_BOLD);
@@ -253,7 +287,7 @@ final class MapPlot extends View implements Workspace.Listener {
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         if (getWidth()<2 || getHeight()<2) return;
-        if (navigated && (moved || multi)) base(c);
+        if (following || (navigated && (moved || multi))) base(c);
         else {
             if (background == null) background = Bitmap.createBitmap(getWidth(),getHeight(),Bitmap.Config.ARGB_8888);
             if (dirty) { base(new Canvas(background)); dirty = false; }
@@ -267,7 +301,7 @@ final class MapPlot extends View implements Workspace.Listener {
         }
         if (state.selecting) {
             c.save(); transform(c);
-            tint(c,state.previewStart,state.previewEnd,112);
+            if (state.mode!=Workspace.LINES) tint(c,state.previewStart,state.previewEnd,112);
             activeLines(c,state.previewStart,state.previewEnd);
             c.restore();
         }
@@ -323,6 +357,7 @@ final class MapPlot extends View implements Workspace.Listener {
         float distance = (float)Math.hypot(dx,dy), bearing = (float)Math.atan2(dy,dx);
         float x = (event.getX(0)+event.getX(1))/2, y = (event.getY(0)+event.getY(1))/2;
         if (!start && span > 8*dp && distance > 8*dp) {
+            follow(false);
             Vec anchor = world(lastX,lastY);
             turn(rotation + angle(bearing-fingerAngle));
             scale = clamp(scale * distance / span,baseScale*.2,baseScale*160);
@@ -357,6 +392,7 @@ final class MapPlot extends View implements Workspace.Listener {
                     double next = first < 0 ? -1 : nearest(x,y);
                     if (next >= 0) state.preview(first,next);
                 } else {
+                    follow(false);
                     double dx=(lastX-x)/scale,dy=(lastY-y)/scale;
                     centerX += dx*cos+dy*sin; centerY += -dx*sin+dy*cos;
                     navigated=true; refresh();
