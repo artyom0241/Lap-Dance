@@ -107,7 +107,8 @@ final class MapPlot extends View implements Workspace.Listener {
         int w=getWidth(),h=getHeight();
         if (following && scene!=null && w>1 && h>1) {
             double length=state.data.length;
-            Vec a=at(scene.routeA,replay.a.position.distance/length),b=at(scene.routeB,replay.b.position.distance/length);
+            Vec a=at(scene.routeA,replay.a.position.distance/length);
+            Vec b=replay.hasReference() ? at(scene.routeB,replay.b.position.distance/length) : a;
             centerX=(a.x+b.x)*.5; centerY=(a.y+b.y)*.5;
             double dx=b.x-a.x, dy=b.y-a.y;
             double wSafe=Math.min(w*.72,Math.max(1,w-50*dp)),hSafe=Math.min(h*.72,Math.max(1,h-50*dp));
@@ -299,7 +300,7 @@ final class MapPlot extends View implements Workspace.Listener {
         if (scene == null) return;
         if (replay!=null) {
             raceMarker(c,scene.routeA,replay.a.position.distance,colors.red,"A",-1);
-            raceMarker(c,scene.routeB,replay.b.position.distance,colors.blue,"B",1);
+            if (replay.hasReference()) raceMarker(c,scene.routeB,replay.b.position.distance,colors.blue,"B",1);
             return;
         }
         if (state.selecting) {

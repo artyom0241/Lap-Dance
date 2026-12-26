@@ -43,7 +43,7 @@ final class RaceScreen extends LinearLayout {
         mapState.listeners.add(map);
 
         LinearLayout header=panel(HORIZONTAL,5);
-        TextView title=text(t("Гонка","Race"),19,colors.ink,true);
+        TextView title=text(replay.hasReference() ? t("Гонка","Race") : t("Повтор","Replay"),19,colors.ink,true);
         header.addView(title,new LayoutParams(0,-2,1));
         TextView layers=button("",false,chooseMap);
         layers.setContentDescription(t("Режим карты","Map mode")); Glyph.LAYERS.attach(layers);
@@ -118,11 +118,13 @@ final class RaceScreen extends LinearLayout {
         else hudGroup.topMargin=dp(6);
         body.addView(instruments,hudGroup);
         a=new RaceHud(context,replay.a,colors,english,"A",colors.red);
-        b=new RaceHud(context,replay.b,colors,english,"B",colors.blue);
+        b=replay.hasReference() ? new RaceHud(context,replay.b,colors,english,"B",colors.blue) : null;
         instruments.addView(a,new LayoutParams(0,-1,1));
-        LayoutParams second=new LayoutParams(0,-1,1);
-        second.leftMargin=dp(5);
-        instruments.addView(b,second);
+        if (b!=null) {
+            LayoutParams second=new LayoutParams(0,-1,1);
+            second.leftMargin=dp(5);
+            instruments.addView(b,second);
+        }
         redraw(true);
     }
 
@@ -149,7 +151,9 @@ final class RaceScreen extends LinearLayout {
     private void advance() { replay.advance(); redraw(false); }
 
     private void redraw(boolean force) {
-        map.raceFrame(force); a.invalidate(); b.invalidate();
+        if (force) replay.refreshInputs();
+        map.raceFrame(force); a.invalidate();
+        if (b!=null) b.invalidate();
         int tenth=(int)(replay.elapsed*10);
         if (force || !replay.playing || tenth!=previous) {
             previous=tenth;
@@ -158,8 +162,8 @@ final class RaceScreen extends LinearLayout {
             Glyph icon=replay.playing ? Glyph.PAUSE : Glyph.PLAY;
             if (playIcon!=icon) { playIcon=icon; icon.attach(play); }
             rate.setText((speed==0 ? "0.5" : Integer.toString((int)RATES[speed]))+"×");
-            time.setText(formatTime(replay.elapsed)+" / "+formatTime(replay.duration)+
-                "    ·    Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s"));
+            String clock=formatTime(replay.elapsed)+" / "+formatTime(replay.duration);
+            time.setText(replay.hasReference() ? clock+"    ·    Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s") : clock);
         }
         removeCallbacks(frame);
         if (replay.playing && isAttachedToWindow()) postOnAnimation(frame);

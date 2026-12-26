@@ -325,7 +325,9 @@ public final class MainActivity extends Activity {
         TextView compareTab=button(paired ? t("Сравнение","Comparison") : t("Обзор","Overview"),!raceOpen,this::closeRace);
         Glyph.COMPARE.attach(compareTab); inline(tabs,compareTab,0);
         TextView raceTab=button(t("Гонка","Race"),raceOpen,this::openRace);
-        Glyph.RACE.attach(raceTab); raceTab.setEnabled(paired); raceTab.setAlpha(paired ? 1 : .55f);
+        Glyph.RACE.attach(raceTab);
+        raceTab.setEnabled(state.data!=null);
+        raceTab.setAlpha(state.data!=null ? 1 : .55f);
         inline(tabs,raceTab,6);
         LinearLayout header=row();
         header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
@@ -480,7 +482,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openRace() {
-        if (busy || !hasReference() || raceOpen) return;
+        if (busy || state.data==null || raceOpen) return;
         if (replay==null) replay=new RaceReplay(state.data);
         raceOpen=true;
         build();

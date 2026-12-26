@@ -2,7 +2,7 @@
 
 Приложение для анализа кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3. Для сравнения нужна одна конфигурация трассы и одинаковая разметка секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.3.0)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.3.1)
 
 Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
 
@@ -23,9 +23,9 @@
 
 ## Гонка
 
-Открой два круга, нажми **Гонка**, затем **Старт**. Маркеры A и B едут с общего старта каждый по времени своего круга. Маркер финишировавшего остаётся на финише, пока второй заканчивает круг. Дельта A − B сравнивает время прохождения общей точки, до которой доехали оба.
+Открой один или два круга и нажми **Гонка → Старт**. Маркер каждого пилота едет по времени своего круга. При сравнении маркер быстрого пилота остаётся на финише, пока второй заканчивает круг. Дельта A − B сравнивает время прохождения общей точки, до которой доехали оба.
 
-Повтор открывается во вкладке **Гонка**. Режим **Слежение** держит обе машины в кадре с запасом. **Вся трасса** возвращает обзор, ручной сдвиг или поворот отключают слежение.
+Режим **Слежение** держит в кадре один маркер или оба, если открыт второй круг. **Вся трасса** возвращает обзор. Ручной сдвиг или поворот отключает слежение.
 
 Поставь повтор на паузу, перемотай ползунком или выбери скорость от 0,5× до 4×. У каждого пилота свой дисплей газа и тормоза за последние четыре секунды, скорости и передачи. Соответствующая запись IBT добавляет угол руля и обороты.
 
@@ -42,7 +42,7 @@
 
 ## English quick start
 
-Use **Open** to review one lap or compare two compatible files. Add a reference later in slot B. Hover over a trace or chart to see the position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme, palette, and language and checks for updates. In **Race**, enable **Follow** to keep both laps in view.
+Use **Open** to review one lap or compare two compatible files. Add a reference later in slot B. Hover over a trace or chart to see the position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme, palette, and language and checks for updates. In **Race**, select **Play** to replay the loaded laps and **Follow** to keep the markers in view.
 
 ## Сборка
 

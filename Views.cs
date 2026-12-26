@@ -263,7 +263,8 @@ namespace LapDance
         {
             if (!Following || Width < 2 || Height < 2) { InvalidateCursor(); return; }
             Comparison data = session.Data;
-            PointF a = data.MapAt(RouteA, replay.A.Position.Distance), b = data.MapAt(RouteB, replay.B.Position.Distance);
+            PointF a = data.MapAt(RouteA, replay.A.Position.Distance);
+            PointF b = replay.HasReference ? data.MapAt(RouteB, replay.B.Position.Distance) : a;
             PointF next = new PointF((a.X + b.X) / 2, (a.Y + b.Y) / 2);
             PointF separation = Rotate(b.X - a.X, b.Y - a.Y);
             Rectangle view = Camera;
@@ -459,7 +460,7 @@ namespace LapDance
             if (replay != null)
             {
                 DrawRaceMarker(g, RaceLocation(RouteA, replay.A.Position), Theme.Red, "A", -1);
-                DrawRaceMarker(g, RaceLocation(RouteB, replay.B.Position), Theme.Blue, "B", 1);
+                if (replay.HasReference) DrawRaceMarker(g, RaceLocation(RouteB, replay.B.Position), Theme.Blue, "B", 1);
                 return;
             }
             if (session.HasPreview)
@@ -479,7 +480,9 @@ namespace LapDance
             PointF[] routeA = RouteA, routeB = RouteB;
             if (replay != null)
             {
-                Rectangle markers = BoundsOf(new[] { RaceLocation(routeA, replay.A.Position), RaceLocation(routeB, replay.B.Position) });
+                PointF a = RaceLocation(routeA, replay.A.Position);
+                PointF b = replay.HasReference ? RaceLocation(routeB, replay.B.Position) : a;
+                Rectangle markers = BoundsOf(new[] { a, b });
                 markers.Inflate(27, 29);
                 return Rectangle.Intersect(ClientRectangle, markers);
             }

@@ -13,6 +13,7 @@ final class RaceReplay {
         Sample position;
         int count;
         double speed, rpm, steering, historyWidth;
+        private IbtLap lastTelemetry;
 
         Car(Lap lap) { this.lap=lap; }
         boolean hasWheel() { return lap.ibt!=null && lap.ibt.hasSteering; }
@@ -20,10 +21,11 @@ final class RaceReplay {
 
         void read(double elapsed) {
             double time=Math.min(elapsed,lap.duration);
-            if (position!=null && position.time==time) return;
+            IbtLap ibt=lap.ibt;
+            if (position!=null && position.time==time && lastTelemetry==ibt) return;
+            lastTelemetry=ibt;
             position=lap.atTime(time);
             speed=lap.speed(position.distance);
-            IbtLap ibt=lap.ibt;
             boolean hasSteering=hasWheel();
             rpm=ibt==null ? Double.NaN : ibt.at(time,true);
             steering=ibt==null ? Double.NaN : ibt.at(time,false);
@@ -52,12 +54,15 @@ final class RaceReplay {
     boolean playing;
 
     RaceReplay(Comparison data) {
-        a=new Car(data.a); b=new Car(data.b);
-        duration=Math.max(a.lap.duration,b.lap.duration);
+        a=new Car(data.a); b=data.hasReference() ? new Car(data.b) : null;
+        duration=hasReference() ? Math.max(a.lap.duration,b.lap.duration) : a.lap.duration;
         seek(0);
     }
 
+    boolean hasReference() { return b!=null; }
+
     double gap() {
+        if (!hasReference()) return Double.NaN;
         if (a.finished() && b.finished()) return a.lap.duration-b.lap.duration;
         double station=Math.min(a.position.distance,b.position.distance);
         return a.lap.at(station).time-b.lap.at(station).time;
@@ -100,7 +105,11 @@ final class RaceReplay {
 
     private void setFrame(double seconds) {
         elapsed=clamp(seconds,0,duration);
+        refreshInputs();
+    }
+
+    void refreshInputs() {
         a.read(elapsed);
-        b.read(elapsed);
+        if (hasReference()) b.read(elapsed);
     }
 }

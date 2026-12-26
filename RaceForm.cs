@@ -40,7 +40,8 @@ namespace LapDance
             TableLayoutPanel header = Grid(2, 1, Theme.Surface);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 249));
-            Label title = LabelFor(Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay"), 15);
+            Label title = LabelFor(replay.HasReference ? Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay") :
+                Ui.T("Повтор круга", "Lap replay"), 15);
             title.Padding = new Padding(11, 0, 0, 0);
             header.Controls.Add(title, 0, 0);
             FlowLayoutPanel mapActions = Actions(FlowDirection.RightToLeft);
@@ -73,14 +74,17 @@ namespace LapDance
             map.FollowChanged += UpdateFollow;
             UpdateFollow();
 
-            TableLayoutPanel inputs = Grid(1, 2, Theme.Background);
+            TableLayoutPanel inputs = Grid(1, replay.HasReference ? 2 : 1, Theme.Background);
             inputs.Margin = new Padding(8, 0, 0, 0);
-            inputs.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            inputs.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-            hudA = new RaceHud(replay.A, "A", Theme.Red) { Margin = new Padding(0, 0, 0, 4) };
-            hudB = new RaceHud(replay.B, "B", Theme.Blue) { Margin = new Padding(0, 4, 0, 0) };
+            hudA = new RaceHud(replay.A, "A", Theme.Red) { Margin = replay.HasReference ? new Padding(0, 0, 0, 4) : Padding.Empty };
             inputs.Controls.Add(hudA, 0, 0);
-            inputs.Controls.Add(hudB, 0, 1);
+            if (replay.HasReference)
+            {
+                inputs.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+                inputs.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+                hudB = new RaceHud(replay.B, "B", Theme.Blue) { Margin = new Padding(0, 4, 0, 0) };
+                inputs.Controls.Add(hudB, 0, 1);
+            }
             workspace.Controls.Add(inputs, 1, 0);
             root.Controls.Add(workspace, 0, 1);
 
@@ -128,6 +132,7 @@ namespace LapDance
         }
 
         internal void SetMapMode(TrackMode mode) { map.ShowLinesOnly(mode == TrackMode.Off); }
+        internal void RefreshFrame() { DrawFrame(true); }
 
         internal void Pause()
         {
@@ -167,8 +172,10 @@ namespace LapDance
         private void DrawFrame(bool force)
         {
             if (timer.Enabled != replay.Playing) timer.Enabled = replay.Playing;
+            if (force) replay.RefreshInputs();
             map.RaceFrame(force);
-            hudA.Invalidate(); hudB.Invalidate();
+            hudA.Invalidate();
+            if (hudB != null) hudB.Invalidate();
             int tick = (int)(replay.Elapsed * 10);
             if (!force && replay.Playing && tick == previousTenth) return;
             previousTenth = tick;
@@ -176,8 +183,8 @@ namespace LapDance
             play.Text = replay.Playing ? Ui.T("Пауза", "Pause") : Ui.T("Старт", "Play");
             play.Glyph = replay.Playing ? Glyph.Pause : Glyph.Play;
             rate.Text = Rates[speed].ToString("0.#", CultureInfo.InvariantCulture) + "×";
-            timing.Text = RaceTime(replay.Elapsed) + " / " + RaceTime(replay.Duration) +
-                "     ·     Δ A − B   " + Values.Signed(replay.Gap, 2) + Ui.T(" с", " s");
+            string clock = RaceTime(replay.Elapsed) + " / " + RaceTime(replay.Duration);
+            timing.Text = replay.HasReference ? clock + "     ·     Δ A − B   " + Values.Signed(replay.Gap, 2) + Ui.T(" с", " s") : clock;
         }
 
         private static string RaceTime(double seconds)

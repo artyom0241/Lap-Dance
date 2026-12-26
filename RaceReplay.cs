@@ -18,6 +18,7 @@ namespace LapDance
             internal int Count;
             internal Sample Position;
             internal double Speed, Rpm, Steering, HistoryWidth;
+            private IbtLap lastTelemetry;
             internal bool HasWheel { get { return Lap.Telemetry != null && Lap.Telemetry.HasSteering; } }
             internal bool Finished { get { return Position.Time >= Lap.Duration; } }
 
@@ -26,10 +27,11 @@ namespace LapDance
             internal void Read(double elapsed)
             {
                 double time = Math.Min(elapsed, Lap.Duration);
-                if (Count != 0 && Position.Time == time) return;
+                IbtLap ibt = Lap.Telemetry;
+                if (Count != 0 && Position.Time == time && lastTelemetry == ibt) return;
+                lastTelemetry = ibt;
                 Position = Lap.AtTime(time);
                 Speed = Lap.EstimatedSpeed(Position.Distance);
-                IbtLap ibt = Lap.Telemetry;
                 bool wheel = HasWheel;
                 Rpm = ibt == null ? double.NaN : ibt.At(time, true);
                 Steering = ibt == null ? double.NaN : ibt.At(time, false);
@@ -55,11 +57,13 @@ namespace LapDance
         internal double Elapsed { get; private set; }
         internal double Rate { get; private set; }
         internal bool Playing { get { return clock.IsRunning; } }
+        internal bool HasReference { get { return B != null; } }
 
         internal RaceReplay(Comparison data)
         {
-            A = new Car(data.A); B = new Car(data.B);
-            Duration = Math.Max(A.Lap.Duration, B.Lap.Duration);
+            A = new Car(data.A);
+            if (data.HasReference) B = new Car(data.B);
+            Duration = HasReference ? Math.Max(A.Lap.Duration, B.Lap.Duration) : A.Lap.Duration;
             Rate = 1;
             Seek(0);
         }
@@ -68,6 +72,7 @@ namespace LapDance
         {
             get
             {
+                if (!HasReference) return double.NaN;
                 if (A.Finished && B.Finished) return A.Lap.Duration - B.Lap.Duration;
                 double station = Math.Min(A.Position.Distance, B.Position.Distance);
                 return A.Lap.At(station).Time - B.Lap.At(station).Time;
@@ -114,8 +119,13 @@ namespace LapDance
         private void SetFrame(double seconds)
         {
             Elapsed = Values.Clamp(seconds, 0, Duration);
+            RefreshInputs();
+        }
+
+        internal void RefreshInputs()
+        {
             A.Read(Elapsed);
-            B.Read(Elapsed);
+            if (HasReference) B.Read(Elapsed);
         }
     }
 }

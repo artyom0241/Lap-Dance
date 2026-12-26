@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.7.1.0")]
 
 namespace LapDance
 {
@@ -207,7 +207,7 @@ namespace LapDance
 
         private void ShowTab(bool replay)
         {
-            if (replay && (!HasReference || readingTelemetry)) return;
+            if (replay && (session.Data == null || readingTelemetry)) return;
             raceOpen = replay;
             if (replay && racePanel == null)
             {
@@ -216,8 +216,9 @@ namespace LapDance
             }
             if (racePanel != null)
             {
-                if (!replay) racePanel.Pause();
                 racePanel.Visible = replay;
+                if (replay) racePanel.RefreshFrame();
+                else racePanel.Pause();
             }
             comparisonPage.Visible = !replay;
             comparisonTab.Primary = !replay; comparisonTab.Invalidate();
@@ -578,7 +579,7 @@ namespace LapDance
         {
             telemetryFiles.Enabled = !readingTelemetry && Array.Exists(laps, lap => lap != null && !lap.Optimal);
             telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение IBT…", "Reading IBT…") : Ui.T("Данные IBT ▾", "IBT data ▾");
-            race.Enabled = !readingTelemetry && HasReference;
+            race.Enabled = !readingTelemetry && session.Data != null;
         }
 
         private void ApplyMapMode()
