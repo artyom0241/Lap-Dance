@@ -76,13 +76,14 @@ final class SettingsPanel extends ScrollView {
         add(updates,actions,8); add(main,updates,8);
     }
 
-    void update(String installed,ReleaseCheck available,boolean checking,boolean checked,boolean failed) {
-        status.setText(checking ? t("Проверяем GitHub…","Checking GitHub…") :
+    void update(String installed,ReleaseCheck available,boolean checking,boolean checked,boolean failed,
+                boolean installing,String installStatus) {
+        status.setText(installStatus!=null ? installStatus : checking ? t("Проверяем GitHub…","Checking GitHub…") :
             failed ? t("Проверка не удалась","Couldn't check for updates") :
             available!=null ? t("Доступна версия ","Available: ")+available.version :
             checked ? t("Установлена актуальная версия","You're up to date") : "Lap Dance "+installed);
-        check.setEnabled(!checking); check.setAlpha(checking ? .55f : 1);
-        download.setEnabled(!checking && available!=null);
+        check.setEnabled(!checking && !installing); check.setAlpha(check.isEnabled() ? 1 : .55f);
+        download.setEnabled(!checking && !installing && available!=null);
         download.setAlpha(download.isEnabled() ? 1 : .48f);
     }
 

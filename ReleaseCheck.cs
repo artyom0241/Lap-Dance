@@ -17,6 +17,7 @@ namespace LapDance
         private static readonly Regex TagPattern = new Regex(@"\Av([0-9]+\.[0-9]+\.[0-9]+)\z");
         internal readonly Version Version;
         internal readonly string Url;
+        internal string Digest { get; private set; }
 
         private ReleaseCheck(string tag, Version version)
         {
@@ -46,6 +47,7 @@ namespace LapDance
         {
             public string name { get; set; }
             public string state { get; set; }
+            public string digest { get; set; }
         }
 
         internal static ReleaseCheck FromJson(string json, Version current)
@@ -59,7 +61,10 @@ namespace LapDance
                 ReleaseCheck item = Candidate(release.tag_name, current);
                 if (item == null || (best != null && item.Version <= best.Version)) continue;
                 string name = FileName(item.Version);
-                if (Array.Exists(release.assets, asset => asset != null && asset.name == name && asset.state == "uploaded")) best = item;
+                Asset download = Array.Find(release.assets, asset => asset != null && asset.name == name && asset.state == "uploaded");
+                if (download == null) continue;
+                item.Digest = download.digest;
+                best = item;
             }
             return best;
         }

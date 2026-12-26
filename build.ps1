@@ -7,7 +7,7 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 }
 
 $target = [IO.Path]::GetFullPath($OutputPath)
-$sources = @('LapData.cs', 'IbtLap.cs', 'NavarraMap.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'RaceReplay.cs', 'RaceForm.cs', 'ReleaseCheck.cs', 'SettingsForm.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @('LapData.cs', 'IbtLap.cs', 'NavarraMap.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'RaceReplay.cs', 'RaceForm.cs', 'ReleaseCheck.cs', 'WindowsUpdater.cs', 'SettingsForm.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
 $icon = Join-Path $PSScriptRoot 'lapdance.ico'
 $axis = Join-Path $PSScriptRoot 'maps\navarra-speedlong.axis'
@@ -18,4 +18,6 @@ $diagram = Join-Path $PSScriptRoot 'maps\navarra-speedlong.diagram'
     "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$axis,LapDance.Navarra.Axis" `
     "/resource:$surface,LapDance.Navarra.Surface" "/resource:$diagram,LapDance.Navarra.Diagram" "/out:$target" @sources
 if ($LASTEXITCODE -ne 0) { throw "Компилятор завершился с кодом $LASTEXITCODE." }
+$checksum = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -LiteralPath "$target.sha256" -Value $checksum -Encoding ASCII
 Get-Item -LiteralPath $target

@@ -100,7 +100,7 @@ namespace LapDance
             checkButton = MainForm.ActionButton(Ui.T("Проверить", "Check for updates"), 150, glyph: Glyph.Refresh);
             checkButton.Click += async delegate { await Check(); };
             download = MainForm.ActionButton(Ui.T("Обновить", "Update"), 130, true, Glyph.Download);
-            download.Click += delegate { if (release != null) MainForm.OpenRelease(this, release); };
+            download.Click += delegate { if (release != null) MainForm.InstallRelease(this, release); };
             actions.Controls.Add(checkButton); actions.Controls.Add(download);
             updates.Controls.Add(actions, 1, 1);
             layout.Controls.Add(updates, 0, 2);

@@ -1,6 +1,4 @@
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -10,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.2.0")]
 
 namespace LapDance
 {
@@ -111,19 +109,17 @@ namespace LapDance
             ReleaseCheck update = pendingUpdate;
             pendingUpdate = null;
             string title = Ui.T("Доступно обновление", "Update available");
-            string text = Ui.T("Вышла Lap Dance {0}. Скачать новую версию с GitHub?", "Lap Dance {0} is available. Download it from GitHub?");
+            string text = Ui.T("Вышла Lap Dance {0}. Установить обновление сейчас?", "Lap Dance {0} is available. Install the update now?");
             if (MessageBox.Show(this, string.Format(text, update.Version), title, MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            OpenRelease(this, update);
+            InstallRelease(this, update);
         }
 
-        internal static void OpenRelease(IWin32Window owner, ReleaseCheck update)
+        internal static void InstallRelease(IWin32Window owner, ReleaseCheck update)
         {
-            try { Process.Start(new ProcessStartInfo(update.Url) { UseShellExecute = true }); }
-            catch (Win32Exception)
-            {
-                MessageBox.Show(owner, Ui.T("Не удалось открыть браузер.", "Couldn't open the browser."));
-            }
+            DialogResult result;
+            using (UpdateProgressForm dialog = new UpdateProgressForm(update)) result = dialog.ShowDialog(owner);
+            if (result == DialogResult.OK) Application.Exit();
         }
 
         private void RebuildUi()
@@ -861,6 +857,7 @@ namespace LapDance
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (WindowsUpdater.HandleStartup(ref paths)) return;
             MainForm form = new MainForm();
             if (paths.Length > 0) form.Shown += delegate { form.TryOpen(delegate { form.OpenPaths(paths); }); };
             Application.Run(form);

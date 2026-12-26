@@ -2,11 +2,11 @@
 
 Windows-приложение для сравнения двух кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3 с одной конфигурации трассы и с одинаковой разметкой секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.1)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.2)
 
 Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
 
-При запуске приложение проверяет релизы GitHub и предлагает скачать версию новее установленной. Проверку можно запустить вручную в **Настройки → Обновления**. Кнопка обновления открывает скачивание в браузере.
+При запуске приложение проверяет релизы GitHub. Проверку также можно запустить вручную в **Настройки → Обновления**. Кнопка **Обновить** скачивает новую сборку, проверяет контрольную сумму, заменяет EXE и перезапускает Lap Dance. Для замены EXE приложению нужен доступ на запись в его папку.
 
 ## Круги и управление
 
@@ -46,6 +46,6 @@ Use **Open two laps** to choose matching iRacing lap files. Hover over a trace o
 
 ## Сборка
 
-На Windows с .NET Framework 4.5+ открой PowerShell в папке исходников и выполни `.\build.ps1`. Параметр `-OutputPath` задаёт путь к выходному файлу. Приложение использует встроенные в EXE картографические ресурсы.
+На Windows с .NET Framework 4.5+ открой PowerShell в папке исходников и выполни `.\build.ps1`. Параметр `-OutputPath` задаёт путь к выходному файлу. Для релиза рядом с EXE публикуется созданный сборкой файл `.exe.sha256`. Он нужен для проверки обновления, когда API GitHub недоступен.
 
 Для интерфейса использованы практики синхронного курсора и сравнения по дистанции из [MoTeC i2](https://www.motec.com.au/products/I2) и [Garage 61](https://garage61.net/whatsnew/202010260101).

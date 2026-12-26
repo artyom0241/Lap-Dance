@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInstaller;
 import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -19,7 +20,10 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
@@ -47,7 +51,7 @@ import java.util.concurrent.Executors;
 import static io.github.artyom0241.lapdance.LapData.*;
 
 public final class MainActivity extends Activity {
-    private static final int PAIR=100, FILE_A=101, FILE_B=102, IBT_A=103, IBT_B=104;
+    private static final int PAIR=100, FILE_A=101, FILE_B=102, IBT_A=103, IBT_B=104, ALLOW_UPDATE=105;
     private final Workspace state=new Workspace();
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Lap[] laps=new Lap[2];
@@ -59,6 +63,22 @@ public final class MainActivity extends Activity {
     private String installed;
     private ReleaseCheck pendingUpdate;
     private ReleaseCheck latestRelease;
+    private ReleaseCheck waitingForPermission;
+    private boolean installing;
+    private volatile int installSession=-1;
+    private String installStatus;
+    private PackageInstaller installer;
+    private final PackageInstaller.SessionCallback installCallback=new PackageInstaller.SessionCallback() {
+        @Override public void onCreated(int sessionId) { }
+        @Override public void onBadgingChanged(int sessionId) { }
+        @Override public void onActiveChanged(int sessionId,boolean active) { }
+        @Override public void onProgressChanged(int sessionId,float progress) { }
+        @Override public void onFinished(int sessionId,boolean success) {
+            if (sessionId!=installSession) return;
+            finishUpdate(success ? t("Обновление установлено","Update installed") :
+                t("Установка прервана","Installation stopped"));
+        }
+    };
     private Dialog settingsWindow;
     private SettingsPanel settingsPanel;
     private Colors colors;
@@ -76,6 +96,8 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         settings=getSharedPreferences("lap-dance",MODE_PRIVATE);
+        installer=getPackageManager().getPackageInstaller();
+        installer.registerSessionCallback(installCallback,new Handler(Looper.getMainLooper()));
         try { installed=getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
         catch (PackageManager.NameNotFoundException ignored) { installed="—"; }
         english=settings.getBoolean("english",false); light=settings.getBoolean("light",false);
@@ -103,6 +125,8 @@ public final class MainActivity extends Activity {
     }
 
     private void checkUpdates(boolean manual) {
+        if (installing) return;
+        if (manual) installStatus=null;
         if (manual) { manualUpdate=true; pendingUpdate=null; }
         if (updateChecking) return;
         updateChecking=true; updateFailed=false;
@@ -131,23 +155,70 @@ public final class MainActivity extends Activity {
     }
 
     private void offerUpdate() {
-        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || raceOpen || settingsWindow!=null || isFinishing()) return;
+        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || installing || raceOpen || settingsWindow!=null || isFinishing()) return;
         ReleaseCheck update=pendingUpdate;
         pendingUpdate=null;
         dialog().setTitle(t("Доступно обновление","Update available"))
                 .setMessage(t("Вышла Lap Dance ","Lap Dance ")+update.version+
-                    t(". Скачать новую версию с GitHub?"," is available. Download it from GitHub?"))
-                .setPositiveButton(t("Скачать","Download"),(window,which) -> openDownload(update))
+                    t(". Установить обновление сейчас?"," is available. Install it now?"))
+                .setPositiveButton(t("Обновить","Update"),(window,which) -> installUpdate(update))
                 .setNegativeButton(t("Позже","Later"),null)
                 .show();
     }
 
-    private void openDownload(ReleaseCheck update) {
-        if (update==null) return;
-        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(update.url))); }
-        catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this,t("Не удалось открыть браузер.","Couldn't open the browser."),Toast.LENGTH_LONG).show();
+    private void installUpdate(ReleaseCheck update) {
+        if (update==null || installing) return;
+        pendingUpdate=null;
+        installing=true;
+        if (getPackageManager().canRequestPackageInstalls()) { downloadUpdate(update); return; }
+        waitingForPermission=update;
+        installStatus=t("Разреши установку для Lap Dance в настройках Android.","Allow Lap Dance to install updates in Android settings.");
+        updateSettingsStatus();
+        Toast.makeText(this,installStatus,Toast.LENGTH_LONG).show();
+        try {
+            Intent settings=new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName()));
+            startActivityForResult(settings,ALLOW_UPDATE);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            finishUpdate(t("Android не разрешает установку из приложения.","Android disallows installation from this app."));
         }
+    }
+
+    private void downloadUpdate(ReleaseCheck update) {
+        setInstallStatus(t("Скачиваем обновление…","Downloading the update…"));
+        if (settingsWindow==null) Toast.makeText(this,installStatus,Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                AndroidUpdater.install(getApplicationContext(),update,
+                    percent -> runOnUiThread(() -> {
+                        if (!isDestroyed() && installing)
+                            setInstallStatus(t("Скачиваем… ","Downloading… ")+percent+"%");
+                    }),
+                    id -> {
+                        installSession=id;
+                        runOnUiThread(() -> {
+                            if (!isDestroyed() && installing)
+                                setInstallStatus(t("Устанавливаем обновление…","Installing the update…"));
+                        });
+                    });
+            } catch (IOException | PackageManager.NameNotFoundException | RuntimeException failure) {
+                android.util.Log.w("LapDance","Update installation failed",failure);
+                runOnUiThread(() -> {
+                    if (!isDestroyed())
+                        finishUpdate(t("Не удалось установить обновление. Попробуй ещё раз.","Could not install the update. Try again."));
+                });
+            }
+        },"Lap Dance installer").start();
+    }
+
+    private void setInstallStatus(String value) {
+        installStatus=value;
+        updateSettingsStatus();
+    }
+
+    private void finishUpdate(String message) {
+        installSession=-1; installing=false; waitingForPermission=null;
+        setInstallStatus(message);
+        if (settingsWindow==null) Toast.makeText(this,message,Toast.LENGTH_LONG).show();
     }
 
     private String t(String ru,String en) { return english ? en : ru; }
@@ -488,7 +559,7 @@ public final class MainActivity extends Activity {
             if (palette>=0) editor.putInt(light ? "lightPalette" : "darkPalette",palette);
             editor.apply();
             build(); renderSettings();
-        },() -> settingsWindow.dismiss(),() -> checkUpdates(true),() -> openDownload(latestRelease));
+        },() -> settingsWindow.dismiss(),() -> checkUpdates(true),() -> installUpdate(latestRelease));
         settingsWindow.setContentView(settingsPanel);
         updateSettingsStatus();
         resizeSettings();
@@ -502,7 +573,8 @@ public final class MainActivity extends Activity {
     }
 
     private void updateSettingsStatus() {
-        if (settingsPanel!=null) settingsPanel.update(installed,latestRelease,updateChecking,updateChecked,updateFailed);
+        if (settingsPanel!=null)
+            settingsPanel.update(installed,latestRelease,updateChecking,updateChecked,updateFailed,installing,installStatus);
     }
 
     private void mapMenu() {
@@ -565,6 +637,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request,int resultCode,Intent data) {
         super.onActivityResult(request,resultCode,data);
+        if (request==ALLOW_UPDATE) {
+            ReleaseCheck update=waitingForPermission;
+            waitingForPermission=null;
+            if (update!=null && getPackageManager().canRequestPackageInstalls()) downloadUpdate(update);
+            else finishUpdate(t("Установка не разрешена.","Installation permission was not granted."));
+            return;
+        }
         if (resultCode!=RESULT_OK || data==null || busy || request<PAIR || request>IBT_B) return;
         List<Uri> files=new ArrayList<>();
         ClipData clip=data.getClipData();
@@ -700,6 +779,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (settingsWindow!=null) { settingsWindow.setOnDismissListener(null); settingsWindow.dismiss(); settingsWindow=null; }
+        installer.unregisterSessionCallback(installCallback);
         worker.shutdownNow(); super.onDestroy();
     }
 }
