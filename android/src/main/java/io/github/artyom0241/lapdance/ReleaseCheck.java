@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,20 +74,26 @@ final class ReleaseCheck implements Comparable<ReleaseCheck> {
         return best;
     }
 
-    static List<ReleaseCheck> fromFeed(InputStream input,String installed) throws XmlPullParserException,IOException {
+    private static final class FeedPage {
+        final List<ReleaseCheck> candidates=new ArrayList<>();
+        String lastTag;
+    }
+
+    private static FeedPage fromFeed(InputStream input,String installed) throws XmlPullParserException,IOException {
+        FeedPage page=new FeedPage();
         ReleaseCheck current=new ReleaseCheck(installed);
         XmlPullParser parser=Xml.newPullParser();
         parser.setInput(input,"UTF-8");
-        List<ReleaseCheck> candidates=new ArrayList<>();
         while (parser.next()!=XmlPullParser.END_DOCUMENT) {
             if (parser.getEventType()!=XmlPullParser.START_TAG || parser.getDepth()!=3 || !"link".equals(parser.getName())) continue;
             String href=parser.getAttributeValue(null,"href");
             if (href==null || !href.startsWith(TAG_PATH)) continue;
-            ReleaseCheck item=candidate(href.substring(TAG_PATH.length()),current);
-            if (item!=null) candidates.add(item);
+            page.lastTag=href.substring(TAG_PATH.length());
+            ReleaseCheck item=candidate(page.lastTag,current);
+            if (item!=null) page.candidates.add(item);
         }
-        candidates.sort((a,b) -> b.compareTo(a));
-        return candidates;
+        page.candidates.sort((a,b) -> b.compareTo(a));
+        return page;
     }
 
     static ReleaseCheck find(String installed) {
@@ -100,9 +107,20 @@ final class ReleaseCheck implements Comparable<ReleaseCheck> {
             byte[] json=read(API,"application/vnd.github+json");
             return fromJson(new String(json,StandardCharsets.UTF_8),installed);
         } catch (IOException | JSONException ignored) { }
-        // Keep checking public releases when GitHub rate-limits the API.
-        try (InputStream feed=new java.io.ByteArrayInputStream(read(REPO+"/releases.atom","application/atom+xml"))) {
-            for (ReleaseCheck item : fromFeed(feed,installed)) if (assetExists(item.url)) return item;
+        // A page of Windows releases can precede the Android releases in the public feed.
+        String after=null;
+        try {
+            for (int i=0;i<5;i++) {
+                String path=REPO+"/releases.atom";
+                if (after!=null) path+="?after="+URLEncoder.encode(after,"UTF-8");
+                FeedPage page;
+                try (InputStream feed=new java.io.ByteArrayInputStream(read(path,"application/atom+xml"))) {
+                    page=fromFeed(feed,installed);
+                }
+                for (ReleaseCheck item : page.candidates) if (assetExists(item.url)) return item;
+                if (page.lastTag==null || page.lastTag.equals(after)) break;
+                after=page.lastTag;
+            }
         } catch (XmlPullParserException failure) {
             throw new IOException("GitHub release feed unavailable",failure);
         }
