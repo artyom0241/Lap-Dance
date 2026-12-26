@@ -12,6 +12,11 @@ namespace LapDance
         private readonly Session session;
         private readonly RaceReplay replay;
         private readonly MapView map;
+        private readonly Panel viewport;
+        private readonly Label attribution;
+        private readonly CapsuleButton choose3D;
+        private ReplayView3D preview;
+        private bool view3D;
         private readonly RaceHud hudA, hudB;
         private readonly Timer timer = new Timer { Interval = 16 };
         private readonly TrackBar timeline;
@@ -39,7 +44,8 @@ namespace LapDance
 
             TableLayoutPanel header = Grid(2, 1, Theme.Surface);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 249));
+            bool has3D = data.DetailedMap != null && data.DetailedMap.Surface != null;
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, has3D ? 326 : 249));
             Label title = LabelFor(replay.HasReference ? Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay") :
                 Ui.T("Повтор круга", "Lap replay"), 15);
             title.Padding = new Padding(11, 0, 0, 0);
@@ -47,11 +53,18 @@ namespace LapDance
             FlowLayoutPanel mapActions = Actions(FlowDirection.RightToLeft);
             header.Controls.Add(mapActions, 1, 0);
             Button fit = MainForm.ActionButton(Ui.T("Вся трасса", "Fit track"), 116, glyph: Glyph.Fit);
-            fit.Click += delegate { map.FitLap(); };
+            fit.Click += delegate { if (view3D) preview.FitTrack(); else map.FitLap(); };
             mapActions.Controls.Add(fit);
             follow = MainForm.ActionButton(Ui.T("Слежение", "Follow"), 107, glyph: Glyph.Follow);
-            follow.Click += delegate { map.SetFollow(!map.Following); };
+            follow.Click += delegate { if (view3D) preview.SetFollow(!preview.Following); else map.SetFollow(!map.Following); };
             mapActions.Controls.Add(follow);
+            if (has3D)
+            {
+                choose3D = MainForm.ActionButton("3D", 67);
+                choose3D.AccessibleName = Ui.T("Переключить 3D-повтор", "Toggle 3D replay");
+                choose3D.Click += delegate { SwitchView(!view3D); };
+                mapActions.Controls.Add(choose3D);
+            }
             root.Controls.Add(header, 0, 0);
 
             TableLayoutPanel workspace = Grid(2, 1, Theme.Background);
@@ -62,10 +75,12 @@ namespace LapDance
             mapCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             mapCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             map = new MapView(session, replay) { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            Label attribution = LabelFor(Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот", "Wheel to zoom · Middle mouse to pan · Right mouse to rotate"), 8);
+            attribution = LabelFor(ViewHint(false), 8);
+            viewport = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Plot };
+            viewport.Controls.Add(map);
             attribution.ForeColor = Theme.Muted;
             attribution.Padding = new Padding(9, 0, 0, 0);
-            mapCard.Controls.Add(map, 0, 0);
+            mapCard.Controls.Add(viewport, 0, 0);
             mapCard.Controls.Add(attribution, 0, 1);
             workspace.Controls.Add(mapCard, 0, 0);
             session.Replace(data);
@@ -128,6 +143,12 @@ namespace LapDance
             transport.Controls.Add(timeline, 0, 1);
             root.Controls.Add(transport, 0, 2);
             timer.Tick += delegate { replay.Advance(); DrawFrame(false); };
+            if (has3D && previous != null && previous.preview != null)
+            {
+                CreatePreview();
+                preview.RestoreCamera(previous.preview);
+                SwitchView(previous.view3D);
+            }
             DrawFrame(true);
         }
 
@@ -140,10 +161,47 @@ namespace LapDance
             DrawFrame(true);
         }
 
+        private static string ViewHint(bool experimental)
+        {
+            return experimental ? Ui.T("Плоская схема · Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот",
+                "Flat track preview · Wheel to zoom · Middle mouse to pan · Right mouse to orbit") :
+                Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот", "Wheel to zoom · Middle mouse to pan · Right mouse to rotate");
+        }
+
+        private void CreatePreview()
+        {
+            preview = new ReplayView3D(session.Data, replay) { Visible = false };
+            preview.FollowChanged += UpdateFollow;
+            viewport.Controls.Add(preview);
+        }
+
+        private void SwitchView(bool experimental)
+        {
+            if (experimental && preview == null) CreatePreview();
+            view3D = experimental;
+            map.Visible = !experimental;
+            if (preview != null)
+            {
+                preview.Visible = experimental;
+                if (experimental)
+                {
+                    preview.BringToFront();
+                    if (ContainsFocus) preview.Focus();
+                }
+            }
+            attribution.Text = ViewHint(experimental);
+            choose3D.Primary = experimental;
+            choose3D.AccessibleDescription = experimental ? Ui.T("Включено", "On") : Ui.T("Выключено", "Off");
+            choose3D.Invalidate();
+            UpdateFollow();
+            DrawFrame(true);
+        }
+
         private void UpdateFollow()
         {
-            follow.Primary = map.Following;
-            follow.AccessibleDescription = map.Following ? Ui.T("Включено", "On") : Ui.T("Выключено", "Off");
+            bool following = view3D ? preview.Following : map.Following;
+            follow.Primary = following;
+            follow.AccessibleDescription = following ? Ui.T("Включено", "On") : Ui.T("Выключено", "Off");
             follow.Invalidate();
         }
 
@@ -173,7 +231,8 @@ namespace LapDance
         {
             if (timer.Enabled != replay.Playing) timer.Enabled = replay.Playing;
             if (force) replay.RefreshInputs();
-            map.RaceFrame(force);
+            if (view3D) preview.Frame(force);
+            else map.RaceFrame(force);
             hudA.Invalidate();
             if (hudB != null) hudB.Invalidate();
             int tick = (int)(replay.Elapsed * 10);

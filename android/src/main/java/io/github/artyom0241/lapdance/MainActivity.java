@@ -424,7 +424,7 @@ public final class MainActivity extends Activity {
         Lap lap=laps[0]!=null ? laps[0] : laps[1];
         if (lap!=null) {
             String track=lap.track.replace('\\','/'), car=lap.car.replace('\\','/');
-            layout=(track.equalsIgnoreCase("navarra/speedlong") ? "Navarra Speed Circuit" : track.replace("/", " · "))
+            layout=(state.data.maps.title==null ? track.replace("/", " · ") : state.data.maps.title)
                 + "  /  " + (car.equalsIgnoreCase("mx5/mx52016") ? "Mazda MX-5 Cup" : car.replace("/", " · "));
         }
         TextView title=text(layout,13,colors.muted,true);
@@ -634,7 +634,7 @@ public final class MainActivity extends Activity {
             t("Схема ▾","Diagram ▾"));
         String hint=selectionMode ? t("Проведи от начала до конца участка","Drag from the start to the end of a section") :
             t("Палец — сдвиг. Два пальца — масштаб и поворот.","Drag to pan. Pinch or twist with two fingers.");
-        if (mode==Workspace.DIAGRAM && state.data!=null && state.data.maps.diagram.labels!=null) hint += t(" · Повороты 1–15"," · Turns 1–15");
+        if (mode==Workspace.DIAGRAM && state.data!=null && state.data.maps.diagram.left!=null) hint += " · iRacing";
         else if (state.data!=null && state.data.maps.closureError/state.data.length>.05) hint += t("\nФорма трассы приблизительная.","\nTrack shape is approximate.");
         mapNote.setText(hint);
     }
@@ -761,7 +761,7 @@ public final class MainActivity extends Activity {
     }
     private Prepared prepare(Lap a,Lap b) throws IOException {
         if (a==null) { a=b; b=null; }
-        return new Prepared(a,b,a!=null ? new Comparison(a,b,navarra) : null);
+        return new Prepared(a,b,a!=null ? new Comparison(a,b,navarra,() -> getAssets().open("iracing-maps.zip")) : null);
     }
     private void apply(Prepared ready) {
         if (raceScreen!=null) raceScreen.pause();

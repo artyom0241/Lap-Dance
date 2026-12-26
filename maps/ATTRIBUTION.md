@@ -1,13 +1,15 @@
-# Navarra Speed Circuit
+# Official iRacing track maps
 
-The reference alignment uses **PNOA 2023 · CC BY 4.0 · Sistema Cartográfico Nacional (SCNE)** imagery.
+The bundled catalogue contains 449 configurations. Lap Dance uses the iRacing simulator path from an opened lap file to select the matching map. The [public catalogue index](https://github.com/meowmachine/racing-track-maps-vector/tree/main/from-iracing) supplied the original configuration IDs and CDN locations. The additional configurations were verified against the [2026 Season 3](https://support.iracing.com/support/solutions/articles/31000179016-2026-season-3-initial-release-notes-2026-06-09-01), [2026 Season 4](https://support.iracing.com/support/solutions/articles/31000179517) and [2027 Season 1](https://support.iracing.com/support/solutions/articles/31000180089-2027-season-1-initial-release-notes-2026-12-08-01) release information and iRacing's asset server. All map geometry comes from SVG layers served by iRacing.
 
-- [Instituto Geográfico Nacional de España historical WMS](https://www.ign.es/wms/pnoa-historico?SERVICE=WMS&REQUEST=GetCapabilities)
-- [PNOA annual orthophotos](https://pnoa.ign.es/pnoa-imagen/ortofotos-pnoa-anuales)
-- [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/)
+The included source index records each configuration and its CDN folder. The map builder reads the active, start/finish and turn layers. It samples the active outline and uses the recorded distance and heading to synchronize playback. The diagrams contain schematic geometry. Overpasses in the Windows 3D preview share the same elevation.
 
-`navarra-speedlong.axis` stores a reference line for the telemetry overlay. Its shape is derived from imagery of the earlier layout and aligned to lap distance using the start position and changes in heading. Its alignment has a margin of error relative to the physical track edges.
+## Circuito de Navarra · Speed Circuit
 
-`navarra-speedlong.surface` describes track edges and kerb sections relative to the reference line. The outlines follow the white markings and edges of the main racing surface. Shadowed sections and junctions are interpolated, and kerb striping is schematic. The derived vector geometry is distributed under CC BY 4.0 with the attribution above.
+The track geometry comes from the official [iRacing track map](https://www.iracing.com/tracks/circuito-de-navarra/) for configuration 515, navarra\speedlong.
 
-`navarra-speedlong.diagram` contains the outline and turn labels digitized from a user-supplied schematic. It is aligned to lap distance using the start straight and corner sequence. The app uses it in **Track diagram** mode.
+- [Active circuit outline](https://members-assets.iracing.com/public/track-maps/tracks_navarra/515-navarra-speedlong/active.svg)
+- [Start and finish marker](https://members-assets.iracing.com/public/track-maps/tracks_navarra/515-navarra-speedlong/start-finish.svg)
+- [Turn labels](https://members-assets.iracing.com/public/track-maps/tracks_navarra/515-navarra-speedlong/turns.svg)
+
+The bundled geometry stores sampled cross sections from the two edges of the active circuit. Lap Dance uses the official start marker and headings from local iRacing lap recordings to align those cross sections to lap distance. Windows uses the same road and racing lines in its 2D and 3D views. The Android diagram resource uses the same axis and the median outline width. The SVG is a schematic with nearly uniform road width. It contains the outline and turn labels.

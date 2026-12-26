@@ -19,6 +19,8 @@ Lap Dance compares racing lines and telemetry on Windows and Android. Open a sin
 
 These formats reflect the current source tree. Published downloads have their own release notes.
 
+Lap Dance selects the official iRacing diagram from the configuration recorded in the lap file. The bundled map set works offline. On Windows, the Race tab also offers an experimental 3D view built from the same schematic and racing lines. [Map sources and coverage](maps/ATTRIBUTION.md)
+
 Live for Speed creates a `.raf` from a single-player replay. While the preceding lap is playing, press **Esc → Output lap data**. Find the export under `data/raf`. [Live for Speed replay analysis guide](https://www.lfs.net/replay-analysers)
 
 Assetto Corsa supports the classic recording format. Save a classic replay if your CSP installation uses its newer recording format by default. [CSP replay documentation](https://docs.acstuff.club/general/replays/)
@@ -45,4 +47,4 @@ The app processes recordings locally. Settings include light and dark palettes a
 - [iRacing BLAP v3 format](https://github.com/BoYanZh/GhostCarGenerator/blob/master/docs/iracing-v3-lap-format.md)
 - [Assetto Corsa replay format research](https://github.com/abchouhan/acreplay-parser)
 - [Live for Speed RAF specification](https://www.lfs.net/programmer/raf)
-- [Navarra imagery, geometry and attribution](maps/ATTRIBUTION.md)
+- [Official iRacing map geometry and attribution](maps/ATTRIBUTION.md)

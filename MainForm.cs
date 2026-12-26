@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Sim racing telemetry and replay analysis")]
-[assembly: System.Reflection.AssemblyVersion("1.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
 
 namespace LapDance
 {
@@ -707,10 +707,10 @@ namespace LapDance
             UpdateWindow();
         }
 
-        private static string TrackName(Lap lap)
+        private string TrackName(Lap lap)
         {
-            return string.Equals(lap.Track.Replace('/', '\\'), "navarra\\speedlong", StringComparison.OrdinalIgnoreCase)
-                ? "Navarra Speed Circuit" : Values.LayoutLabel(lap.Track);
+            TrackMap detail = session.Data == null ? null : session.Data.DetailedMap;
+            return detail != null && !string.IsNullOrEmpty(detail.Title) ? detail.Title : Values.LayoutLabel(lap.Track);
         }
 
         private static string CarName(Lap lap)
@@ -728,9 +728,9 @@ namespace LapDance
             mapNote.Text = Ui.T("ЛКМ — участок · СКМ — сдвиг · ПКМ — поворот", "LMB selects · MMB pans · RMB rotates");
             if (preferences.Map == TrackMode.Diagram && detailed && data.DetailedMap.Diagram != null)
             {
-                mapNote.Text += Ui.T("  |  Повороты 1–15", "  |  Turns 1–15");
-                hint += "\n" + Ui.T("Схема привязана к дистанции круга. Геометрия поворотов условная.",
-                    "The diagram follows lap distance. Corner geometry is schematic.");
+                mapNote.Text += "  |  iRacing";
+                hint += "\n" + Ui.T("Официальная схема iRacing, привязанная к дистанции круга. Ширина полотна условная.",
+                    "Official iRacing track map aligned to lap distance. Track width is schematic.");
             }
             else if (data != null && data.ClosureError / data.Length > 0.05)
                 hint += "\n" + Ui.T("Форма трассы приблизительная. Точные поперечные смещения видны на графике.", "Approximate track shape. Use the chart for lateral distances.");

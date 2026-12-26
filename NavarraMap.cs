@@ -6,26 +6,34 @@ using System.Collections.Generic;
 
 namespace LapDance
 {
-    internal sealed class NavarraMap
+    internal sealed class TrackMap
     {
         private const string Code = "navarra\\speedlong";
-        private static readonly Lazy<NavarraMap> Shared = new Lazy<NavarraMap>(Load);
+        private static readonly Lazy<TrackMap> Navarra = new Lazy<TrackMap>(LoadNavarra);
         private readonly PointF[] axis;
         private readonly PointF[] normals;
         private readonly double length;
         internal readonly TrackSurface Surface;
         internal readonly TrackDiagram Diagram;
+        internal readonly string Title;
 
-        private NavarraMap(double length, PointF[] axis, PointF[] normals, TrackSurface surface, TrackDiagram diagram)
+        internal TrackMap(double length, PointF[] axis, PointF[] normals, TrackSurface surface, TrackDiagram diagram, string title)
         {
             this.length = length;
             this.axis = axis;
             this.normals = normals;
             Surface = surface;
             Diagram = diagram;
+            Title = title;
         }
 
-        internal static NavarraMap ForLap(Lap lap)
+        internal static TrackMap ForLap(Lap lap)
+        {
+            if (lap.HasWorld) return null;
+            return CalibratedNavarra(lap) ?? OfficialTrackMaps.ForLap(lap);
+        }
+
+        private static TrackMap CalibratedNavarra(Lap lap)
         {
             // Match the sector grid as well as the layout name. A future rescan
             // can otherwise silently reuse a map aligned to an older layout.
@@ -34,7 +42,7 @@ namespace LapDance
             double[] sectorEnds = { 1049.0703125, 2209.35009765625, 2858.373046875, 3887.38671875 };
             for (int i = 0; i < sectorEnds.Length; i++)
                 if (Math.Abs(lap.Sectors[i].End - sectorEnds[i]) > 0.75) return null;
-            return Shared.Value;
+            return Navarra.Value;
         }
 
         internal void At(double distance, out PointF center, out PointF left)
@@ -53,9 +61,9 @@ namespace LapDance
             return new PointF(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
         }
 
-        private static NavarraMap Load()
+        private static TrackMap LoadNavarra()
         {
-            Assembly assembly = typeof(NavarraMap).Assembly;
+            Assembly assembly = typeof(TrackMap).Assembly;
             using (Stream geometry = assembly.GetManifestResourceStream("LapDance.Navarra.Axis"))
             using (Stream edges = assembly.GetManifestResourceStream("LapDance.Navarra.Surface"))
             using (Stream diagram = assembly.GetManifestResourceStream("LapDance.Navarra.Diagram"))
@@ -76,8 +84,8 @@ namespace LapDance
                         normals[i] = new PointF(file.ReadSingle(), file.ReadSingle());
                     }
                     TrackSurface surface = edges == null ? null : TrackSurface.Read(edges, axis, normals);
-                    TrackDiagram layout = TrackDiagram.Read(diagram, count);
-                    return new NavarraMap(length, axis, normals, surface, layout);
+                    TrackDiagram layout = surface == null ? null : TrackDiagram.Read(diagram, axis);
+                    return surface == null ? null : new TrackMap(length, axis, normals, surface, layout, "Navarra Speed Circuit");
                 }
             }
         }
@@ -88,17 +96,10 @@ namespace LapDance
         internal PointF[] Asphalt, Left, Right;
         internal KerbStrip[] Kerbs;
 
-        internal static TrackSurface Centered(PointF[] axis, PointF[] normals, float width)
+        internal static TrackSurface FromEdges(PointF[] left, PointF[] right)
         {
-            int count = axis.Length;
-            TrackSurface surface = new TrackSurface { Left = new PointF[count], Right = new PointF[count], Kerbs = new KerbStrip[0] };
-            for (int i = 0; i < count; i++)
-            {
-                surface.Left[i] = Shift(axis[i], normals[i], width / 2);
-                surface.Right[i] = Shift(axis[i], normals[i], -width / 2);
-            }
-            surface.Asphalt = Ribbon(surface.Left, surface.Right, 0, count - 1);
-            return surface;
+            return new TrackSurface { Left = left, Right = right, Asphalt = Ribbon(left, right, 0, left.Length - 1),
+                Kerbs = new KerbStrip[0] };
         }
 
         internal PointF[] Section(double from, double to, double length)

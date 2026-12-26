@@ -206,8 +206,8 @@ namespace LapDance
             }
         }
 
-        private PointF[] RouteA { get { return ActiveDiagram == null ? session.Data.RouteA : session.Data.DiagramA; } }
-        private PointF[] RouteB { get { return ActiveDiagram == null ? session.Data.RouteB : session.Data.DiagramB; } }
+        private PointF[] RouteA { get { return session.Data.RouteA; } }
+        private PointF[] RouteB { get { return session.Data.RouteB; } }
         private Color LineA { get { return linesOnly || ActiveDiagram == null || Theme.IsLight ? Theme.Red : Theme.Mix(Theme.Red, Color.Black, .24); } }
         private Color LineB { get { return linesOnly || ActiveDiagram == null || Theme.IsLight ? Theme.Blue : Theme.Mix(Theme.Blue, Color.Black, .29); } }
 
@@ -215,9 +215,7 @@ namespace LapDance
         {
             get
             {
-                TrackDiagram diagram = ActiveDiagram;
-                if (diagram != null) return diagram.Surface;
-                NavarraMap detailed = session.Data.DetailedMap;
+                TrackMap detailed = session.Data.DetailedMap;
                 return detailed == null ? null : detailed.Surface;
             }
         }
@@ -413,7 +411,7 @@ namespace LapDance
             if (!linesOnly && diagram != null)
             {
                 Color road = Theme.IsLight ? Theme.Mix(Theme.Plot, Theme.Text, .26) : Color.FromArgb(233, 233, 239);
-                using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(diagram.Surface.Asphalt), FillMode.Alternate);
+                using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(RoadSurface.Asphalt), FillMode.Winding);
             }
             else if (!linesOnly && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
             else if (!linesOnly && !data.A.HasWorld)
@@ -426,7 +424,7 @@ namespace LapDance
             }
             else DrawWholeRoutes(g, 255);
             if (linesOnly) return;
-            if (diagram != null) DrawTurnLabels(g, diagram);
+            if (diagram != null && diagram.TurnLabels.Length > 0) DrawTurnLabels(g, diagram);
             else
             {
                 DrawRouteMarks(g, data);

@@ -55,7 +55,7 @@ namespace LapDance
 
     internal struct Sample
     {
-        internal double Distance, Time, Lateral, Yaw, Gas, Brake, X, Y, Z, Speed, Rpm, Steering, Handbrake;
+        internal double Distance, Time, Lateral, Yaw, Pitch, Roll, Gas, Brake, X, Y, Z, Speed, Rpm, Steering, Handbrake;
         internal bool Jump;
         internal int Gear;
     }
@@ -159,8 +159,8 @@ namespace LapDance
                         double sectorTime = ReadNumber(reader);
                         point.Lateral = ReadNumber(reader);
                         point.Yaw = ReadNumber(reader);
-                        reader.ReadSingle();
-                        reader.ReadSingle();
+                        point.Pitch = ReadOptionalAngle(reader);
+                        point.Roll = ReadOptionalAngle(reader);
                         reader.ReadSingle();
                         uint controls = reader.ReadUInt32();
                         if (Math.Abs(point.Lateral) > 1000 || sectorTime < -0.02 || sectorTime > sector.Seconds + 0.02)
@@ -185,6 +185,12 @@ namespace LapDance
                 lap.Samples[lap.Samples.Length - 1].Time = lap.Duration;
                 return lap;
             }
+        }
+
+        private static float ReadOptionalAngle(BinaryReader reader)
+        {
+            float angle = reader.ReadSingle();
+            return float.IsNaN(angle) || float.IsInfinity(angle) ? 0 : angle;
         }
 
         private static float ReadNumber(BinaryReader reader)
@@ -248,6 +254,8 @@ namespace LapDance
                 Time = byTime ? value : b.Jump && t > 0 ? double.NaN : a.Time + (b.Time - a.Time) * t,
                 Lateral = a.Lateral + (b.Lateral - a.Lateral) * t,
                 Yaw = a.Yaw + Values.Angle(b.Yaw - a.Yaw) * t,
+                Pitch = a.Pitch + Values.Angle(b.Pitch - a.Pitch) * t,
+                Roll = a.Roll + Values.Angle(b.Roll - a.Roll) * t,
                 Gas = a.Gas + (b.Gas - a.Gas) * t,
                 Brake = a.Brake + (b.Brake - a.Brake) * t,
                 Gear = (t < 0.5 ? a : b).Gear
@@ -308,8 +316,7 @@ namespace LapDance
         internal readonly double Length, Step;
         internal readonly PairPoint[] Points;
         internal readonly PointF[] Center, RouteA, RouteB;
-        internal readonly PointF[] DiagramA, DiagramB;
-        internal readonly NavarraMap DetailedMap;
+        internal readonly TrackMap DetailedMap;
         private readonly WorldAxis world;
         internal readonly double PeakOffsetDistance, ClosureError;
         internal bool HasReference { get { return B != null; } }
@@ -348,7 +355,7 @@ namespace LapDance
             Center = new PointF[Points.Length];
             RouteA = new PointF[Points.Length];
             if (HasReference) RouteB = new PointF[Points.Length];
-            DetailedMap = a.HasWorld ? null : NavarraMap.ForLap(a);
+            DetailedMap = TrackMap.ForLap(a);
             if (a.HasWorld)
             {
                 for (int i = 0; i < Points.Length; i++)
@@ -360,15 +367,7 @@ namespace LapDance
                 }
             }
             else if (DetailedMap == null) ClosureError = BuildMap();
-            else
-            {
-                if (DetailedMap.Diagram != null)
-                {
-                    DiagramA = new PointF[Points.Length];
-                    if (HasReference) DiagramB = new PointF[Points.Length];
-                }
-                BuildDetailedMap();
-            }
+            else BuildDetailedMap();
         }
 
         internal static PointF World(Sample point) { return new PointF((float)point.X, (float)point.Y); }
@@ -381,13 +380,6 @@ namespace LapDance
                 DetailedMap.At(Points[i].Distance, out Center[i], out left);
                 RouteA[i] = Shift(Center[i], left.X, left.Y, Points[i].A.Lateral);
                 if (HasReference) RouteB[i] = Shift(Center[i], left.X, left.Y, Points[i].B.Lateral);
-                if (DiagramA != null)
-                {
-                    PointF diagramCenter;
-                    DetailedMap.Diagram.At((double)i / (Points.Length - 1), out diagramCenter, out left);
-                    DiagramA[i] = Shift(diagramCenter, left.X, left.Y, Points[i].A.Lateral);
-                    if (HasReference) DiagramB[i] = Shift(diagramCenter, left.X, left.Y, Points[i].B.Lateral);
-                }
             }
         }
 

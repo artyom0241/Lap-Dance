@@ -222,7 +222,7 @@ final class MapPlot extends View implements Workspace.Listener {
         int n = right.length-1;
         for (int i = (int)Math.ceil(to*n)-1; i > Math.floor(from*n); i--) p.lineTo(right[i].x,right[i].y);
         r = at(right,from); p.lineTo(r.x,r.y); p.close();
-        p.setFillType(Path.FillType.EVEN_ODD);
+        p.setFillType(Path.FillType.WINDING);
     }
 
     private int colorA() {
@@ -292,7 +292,7 @@ final class MapPlot extends View implements Workspace.Listener {
         pen.setTypeface(Typeface.DEFAULT_BOLD);
         pen.setTextAlign(Paint.Align.CENTER);
         pen.setTextSize(11*dp);
-        if (scene.labels != null) {
+        if (scene.labels != null && scene.labels.length > 0) {
             for (int i = 0; i < scene.labels.length; i++) {
                 Vec p = screen(scene.labels[i]);
                 if (p.x >= 0 && p.x <= getWidth() && p.y >= 0 && p.y <= getHeight())

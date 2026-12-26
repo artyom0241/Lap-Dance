@@ -298,6 +298,10 @@ final class LapData {
         final RbrReplay.Axis axis;
 
         Comparison(Lap a, Lap b, TrackData.Navarra navarra) throws IOException {
+            this(a,b,navarra,null);
+        }
+
+        Comparison(Lap a, Lap b, TrackData.Navarra navarra, TrackData.Source catalog) throws IOException {
             if (b!=null) {
                 if (a.format!=b.format || (a.rally() ? a.rallyMap!=b.rallyMap : !a.track.equalsIgnoreCase(b.track)) ||
                     (a.hasWorld() && Math.hypot(a.samples[0].x-b.samples[0].x,a.samples[0].y-b.samples[0].y)>100))
@@ -319,7 +323,7 @@ final class LapData {
                 if (hasReference() && Math.abs(points[i].offset())>largest) { peak=i; largest=Math.abs(points[i].offset()); }
             }
             peakOffset = points[peak].distance;
-            maps = TrackData.build(this, navarra);
+            maps = TrackData.build(this, navarra, catalog);
         }
 
         boolean hasReference() { return b!=null; }

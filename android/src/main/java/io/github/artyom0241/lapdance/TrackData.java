@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import static io.github.artyom0241.lapdance.LapData.*;
 
 final class TrackData {
+    interface Source { InputStream open() throws IOException; }
     static final class Vec {
         final float x,y;
         Vec(double x,double y) { this.x = (float)x; this.y = (float)y; }
@@ -31,8 +32,13 @@ final class TrackData {
     static final class Maps {
         final Scene diagram;
         final double closureError;
+        final String title;
         Maps(Scene diagram, double closureError) {
+            this(diagram, closureError, null);
+        }
+        Maps(Scene diagram, double closureError, String title) {
             this.diagram = diagram; this.closureError = closureError;
+            this.title = title;
         }
     }
 
@@ -81,7 +87,7 @@ final class TrackData {
         return mag < 1e-8 ? new Vec(0, -1) : new Vec(v.x/mag, v.y/mag);
     }
 
-    static Maps build(Comparison data, Navarra track) {
+    static Maps build(Comparison data, Navarra track, Source catalog) throws IOException {
         if (data.axis!=null) {
             Vec[] center=new Vec[data.points.length],a=new Vec[center.length],b=data.hasReference() ? new Vec[center.length] : null;
             for (int i=0;i<center.length;i++) {
@@ -92,8 +98,9 @@ final class TrackData {
             }
             return new Maps(new Scene(center,a,b,null,null,null),0);
         }
-        if (track == null || !track.supports(data.a)) return fallback(data);
-        return new Maps(project(data,track), 0);
+        if (track != null && track.supports(data.a)) return new Maps(project(data,track), 0, "Navarra Speed Circuit");
+        Maps official = catalog == null ? null : OfficialTrackMaps.build(data, catalog);
+        return official == null ? fallback(data) : official;
     }
 
     private static Scene project(Comparison data, Navarra track) {
