@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$BuildTools,
     [Parameter(Mandatory=$true)][string]$KeyStore,
     [string]$KeyAlias = 'lapdance',
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'build/LapDance-Android-1.5.0.apk')
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'build/LapDance-Android-1.6.0.apk')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +32,7 @@ $compiled = Join-Path $workspace 'resources.zip'
 $unpacked = Join-Path $workspace 'unsigned.apk'
 $aligned = Join-Path $workspace 'aligned.apk'
 $assets = (Resolve-Path (Join-Path $PSScriptRoot '../maps')).Path
+$helpAssets = (Resolve-Path (Join-Path $PSScriptRoot '../docs/help')).Path
 $manifest = Join-Path $workspace 'AndroidManifest.xml'
 [xml]$manifestContent = Get-Content (Join-Path $PSScriptRoot 'src/main/AndroidManifest.xml') -Raw
 $manifestContent.DocumentElement.SetAttribute('package','io.github.artyom0241.lapdance')
@@ -40,7 +41,7 @@ $resources = Join-Path $PSScriptRoot 'src/main/res'
 $sources = @(Get-ChildItem (Join-Path $PSScriptRoot 'src/main/java') -Recurse -File -Filter '*.java' | Select-Object -ExpandProperty FullName)
 
 Invoke-AndroidTool $aapt @('compile','--dir',$resources,'-o',$compiled)
-Invoke-AndroidTool $aapt @('link','-I',$AndroidJar,'--manifest',$manifest,'-A',$assets,'-o',$unpacked,$compiled)
+Invoke-AndroidTool $aapt @('link','-I',$AndroidJar,'--manifest',$manifest,'-A',$assets,'-A',$helpAssets,'-o',$unpacked,$compiled)
 Invoke-AndroidTool $javac (@('--release','8','-encoding','UTF-8','-classpath',$AndroidJar,'-d',$classes) + $sources)
 $bytecode = @(Get-ChildItem $classes -Recurse -File -Filter '*.class' | Select-Object -ExpandProperty FullName)
 Invoke-AndroidTool $java (@('-cp',$d8,'com.android.tools.r8.D8','--release','--min-api','26','--lib',$AndroidJar,'--output',$dex) + $bytecode)

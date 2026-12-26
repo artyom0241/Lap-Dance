@@ -15,7 +15,9 @@ namespace LapDance
         private readonly Panel viewport;
         private readonly Label attribution;
         private readonly CapsuleButton choose3D;
+        private readonly Button elevationButton;
         private ReplayView3D preview;
+        private TrackElevation elevation;
         private bool view3D;
         private readonly RaceHud hudA, hudB;
         private readonly Timer timer = new Timer { Interval = 16 };
@@ -26,10 +28,11 @@ namespace LapDance
         private int speed = 1, previousTenth = -1;
         private bool scrubbing, resume;
 
-        internal RacePanel(Comparison data, TrackMode mode, RacePanel previous)
+        internal RacePanel(Comparison data, TrackMode mode, RacePanel previous, TrackElevation elevation = null, Action importElevation = null)
         {
             session = new Session(this);
             replay = previous == null ? new RaceReplay(data) : previous.replay;
+            this.elevation = elevation;
             speed = Array.IndexOf(Rates, replay.Rate);
             Dock = DockStyle.Fill;
             BackColor = Theme.Background;
@@ -45,7 +48,7 @@ namespace LapDance
             TableLayoutPanel header = Grid(2, 1, Theme.Surface);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bool has3D = data.DetailedMap != null && data.DetailedMap.Surface != null;
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, has3D ? 326 : 249));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, has3D ? (importElevation == null ? 326 : 444) : 249));
             Label title = LabelFor(replay.HasReference ? Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay") :
                 Ui.T("Повтор круга", "Lap replay"), 15);
             title.Padding = new Padding(11, 0, 0, 0);
@@ -64,6 +67,13 @@ namespace LapDance
                 choose3D.AccessibleName = Ui.T("Переключить 3D-повтор", "Toggle 3D replay");
                 choose3D.Click += delegate { SwitchView(!view3D); };
                 mapActions.Controls.Add(choose3D);
+                if (importElevation != null)
+                {
+                    elevationButton = MainForm.ActionButton(Ui.T("Рельеф…", "Elevation…"), 110, glyph: Glyph.Layers);
+                    elevationButton.AccessibleDescription = Ui.T("Импортировать профиль высот из .ibt", "Import an elevation profile from .ibt");
+                    elevationButton.Click += delegate { importElevation(); };
+                    mapActions.Controls.Add(elevationButton);
+                }
             }
             root.Controls.Add(header, 0, 0);
 
@@ -155,22 +165,41 @@ namespace LapDance
         internal void SetMapMode(TrackMode mode) { map.ShowLinesOnly(mode == TrackMode.Off); }
         internal void RefreshFrame() { DrawFrame(true); }
 
+        internal void SetElevation(TrackElevation profile)
+        {
+            elevation = profile;
+            if (preview != null) preview.SetElevation(profile, true);
+            attribution.Text = ViewHint(view3D);
+        }
+
+        internal void SetElevationBusy(bool busy)
+        {
+            if (elevationButton == null) return;
+            elevationButton.Enabled = !busy;
+            elevationButton.Text = busy ? Ui.T("Чтение…", "Reading…") : Ui.T("Рельеф…", "Elevation…");
+        }
+
         internal void Pause()
         {
             replay.Pause(); resume = false;
             DrawFrame(true);
         }
 
-        private static string ViewHint(bool experimental)
+        private string ViewHint(bool experimental)
         {
-            return experimental ? Ui.T("Плоская схема · Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот",
-                "Flat track preview · Wheel to zoom · Middle mouse to pan · Right mouse to orbit") :
-                Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот", "Wheel to zoom · Middle mouse to pan · Right mouse to rotate");
+            string navigation = Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот",
+                "Wheel to zoom · Middle mouse to pan · Right mouse to orbit");
+            if (!experimental) return navigation;
+            string source = elevation == null ? Ui.T("Плоская схема", "Flat track preview") :
+                string.Format(CultureInfo.CurrentCulture, Ui.T("Рельеф IBT · перепад {0:0.#} м", "IBT elevation · {0:0.#} m range"),
+                    elevation.Maximum - elevation.Minimum);
+            return source + "  ·  " + navigation;
         }
 
         private void CreatePreview()
         {
             preview = new ReplayView3D(session.Data, replay) { Visible = false };
+            if (elevation != null) preview.SetElevation(elevation, false);
             preview.FollowChanged += UpdateFollow;
             viewport.Controls.Add(preview);
         }

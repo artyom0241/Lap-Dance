@@ -31,6 +31,8 @@ Assetto Corsa supports the classic recording format. Save a classic replay if yo
 2. Hover over the map or a chart to inspect the same point across both runs. Drag along the map or chart to select and zoom into a section.
 3. Open **Race** and press **Play**. Turn on **Follow** to keep the moving markers in view. Scrub the timeline or change playback speed to revisit a corner.
 
+On Windows, use **Track diagram → Import elevation from .ibt** or **Race → Elevation** after recording a complete iRacing lap. Lap Dance saves the elevation profile for the corresponding layout and applies it in future 3D replays. The **FAQ** tab explains the supported files and controls on both platforms.
+
 On Windows, scroll to zoom, drag with the middle button to pan, and drag with the right button to rotate. Click to pin a point and press **Esc** to release it. [Android controls](android/README.md)
 
 Record RSF telemetry during the run to add inputs later. Under **NGP log**, attach the matching `.tsv`, `.txt` or `.csv` to A or B. Windows also reads the replay’s companion `.ini` for stage and official result information when available.

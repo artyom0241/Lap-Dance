@@ -7,7 +7,7 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 }
 
 $target = [IO.Path]::GetFullPath($OutputPath)
-$sources = @('LapData.cs', 'CircuitReplay.cs', 'RbrReplay.cs', 'NgpTelemetry.cs', 'IbtLap.cs', 'NavarraMap.cs', 'OfficialTrackMaps.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'RaceReplay.cs', 'ReplayView3D.cs', 'RaceForm.cs', 'ReleaseCheck.cs', 'WindowsUpdater.cs', 'SettingsForm.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @('LapData.cs', 'CircuitReplay.cs', 'RbrReplay.cs', 'NgpTelemetry.cs', 'IbtLap.cs', 'IbtFile.cs', 'TrackElevation.cs', 'NavarraMap.cs', 'OfficialTrackMaps.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'RaceReplay.cs', 'ReplayView3D.cs', 'RaceForm.cs', 'ReleaseCheck.cs', 'WindowsUpdater.cs', 'SettingsForm.cs', 'FaqPage.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
 $icon = Join-Path $PSScriptRoot 'lapdance.ico'
 $axis = Join-Path $PSScriptRoot 'maps\navarra-speedlong.axis'
@@ -18,7 +18,7 @@ $trackMaps = Join-Path $PSScriptRoot 'maps\iracing-maps.zip'
     /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll `
     "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$axis,LapDance.Navarra.Axis" `
     "/resource:$surface,LapDance.Navarra.Surface" "/resource:$diagram,LapDance.Navarra.Diagram" `
-    "/resource:$trackMaps,LapDance.IRacing.TrackMaps" "/out:$target" @sources
+    "/resource:$trackMaps,LapDance.IRacing.TrackMaps" "/resource:$PSScriptRoot/maps/iracing-map-sources.json,LapDance.IRacing.TrackIndex" "/resource:$PSScriptRoot/docs/help/faq.json,LapDance.Faq" "/out:$target" @sources
 if ($LASTEXITCODE -ne 0) { throw "Компилятор завершился с кодом $LASTEXITCODE." }
 $checksum = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath "$target.sha256" -Value $checksum -Encoding ASCII

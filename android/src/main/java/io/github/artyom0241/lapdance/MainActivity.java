@@ -39,6 +39,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
@@ -60,7 +64,7 @@ public final class MainActivity extends Activity {
     private final Lap[] laps=new Lap[2];
     private final TextView[] readings=new TextView[6], metricNames=new TextView[6];
     private SharedPreferences settings;
-    private boolean english,light,selectionMode,busy,raceOpen;
+    private boolean english,light,selectionMode,busy,raceOpen,faqOpen;
     private boolean updateStarted,resumed;
     private boolean updateChecking,updateChecked,updateFailed,manualUpdate;
     private String installed;
@@ -95,6 +99,7 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private RaceReplay replay;
     private RaceScreen raceScreen;
+    private JSONArray faqContent;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -325,13 +330,16 @@ public final class MainActivity extends Activity {
         boolean compact=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout tabs=row();
         boolean paired=hasReference();
-        TextView compareTab=button(paired ? t("Сравнение","Comparison") : t("Обзор","Overview"),!raceOpen,this::closeRace);
+        TextView compareTab=button(paired ? t("Сравнение","Comparison") : t("Обзор","Overview"),!raceOpen&&!faqOpen,this::closeRace);
         Glyph.COMPARE.attach(compareTab); inline(tabs,compareTab,0);
         TextView raceTab=button(t("Гонка","Race"),raceOpen,this::openRace);
         Glyph.RACE.attach(raceTab);
         raceTab.setEnabled(state.data!=null);
         raceTab.setAlpha(state.data!=null ? 1 : .55f);
         inline(tabs,raceTab,6);
+        TextView faqTab=button("FAQ",faqOpen,this::openFaq);
+        faqTab.setContentDescription(t("Справка и ответы на вопросы","Help and frequently asked questions"));
+        inline(tabs,faqTab,6);
         LinearLayout header=row();
         header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
         if (!compact || getResources().getConfiguration().screenWidthDp>=640)
@@ -349,6 +357,13 @@ public final class MainActivity extends Activity {
         inline(header,gear,5); add(root,header,0);
 
         if (!compact) add(root,tabs,5);
+
+        if (faqOpen) {
+            LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(-1,0,1);
+            content.topMargin=dp(5);
+            root.addView(faq(),content);
+            return;
+        }
 
         if (raceOpen) {
             raceScreen=new RaceScreen(this,colors,english,wide||compact,replay,state.data,state.mode,raceScreen,this::mapMenu);
@@ -490,16 +505,67 @@ public final class MainActivity extends Activity {
     private void openRace() {
         if (busy || state.data==null || raceOpen) return;
         if (replay==null) replay=new RaceReplay(state.data);
+        faqOpen=false;
         raceOpen=true;
         build();
     }
 
     private void closeRace() {
-        if (!raceOpen) return;
-        raceScreen.pause();
+        if (!raceOpen && !faqOpen) return;
+        if (raceOpen && raceScreen!=null) raceScreen.pause();
         raceOpen=false;
+        faqOpen=false;
         build();
         offerUpdate();
+    }
+
+    private void openFaq() {
+        if (faqOpen) return;
+        if (raceOpen && raceScreen!=null) raceScreen.pause();
+        raceOpen=false;
+        faqOpen=true;
+        build();
+    }
+
+    private View faq() {
+        LinearLayout page=column(), sections=column(), shortcuts=row();
+        sections.setPadding(dp(4),dp(8),dp(4),dp(25));
+        HorizontalScrollView strip=new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.addView(shortcuts);
+        ScrollView scroll=scroller(sections);
+        add(page,strip,2);
+        page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        add(sections,text(t("Справка Lap Dance","Lap Dance help"),25,colors.ink,true),4);
+        try {
+            if (faqContent==null) {
+                try (InputStream file=getAssets().open("faq.json")) {
+                    faqContent=new JSONArray(new String(buffer(file,128*1024).array(),StandardCharsets.UTF_8));
+                }
+            }
+            int language=english ? 1 : 0;
+            for (int i=0;i<faqContent.length();i++) {
+                JSONObject topic=faqContent.getJSONObject(i);
+                String name=topic.getJSONArray("title").getString(language);
+                TextView heading=text(name,17,colors.accent,true);
+                add(sections,heading,19);
+                inline(shortcuts,button(name,false,() -> scroll.smoothScrollTo(0,heading.getTop()-dp(8))),i==0 ? 0 : 6);
+                JSONArray items=topic.getJSONArray("cards");
+                for (int j=0;j<items.length();j++) {
+                    JSONObject entry=items.getJSONObject(j);
+                    LinearLayout panel=card();
+                    panel.setPadding(dp(14),dp(13),dp(14),dp(13));
+                    add(panel,text(entry.getJSONArray("title").getString(language),14,colors.ink,true),0);
+                    TextView answer=text(entry.getJSONArray("body").getString(language),14,colors.ink,false);
+                    answer.setLineSpacing(dp(3),1);
+                    add(panel,answer,7);
+                    add(sections,panel,7);
+                }
+            }
+        } catch (IOException | JSONException error) {
+            add(sections,text(t("Справка недоступна.","Help is unavailable."),14,colors.muted,false),10);
+        }
+        return page;
     }
 
     private View sectors() {
@@ -765,7 +831,7 @@ public final class MainActivity extends Activity {
     }
     private void apply(Prepared ready) {
         if (raceScreen!=null) raceScreen.pause();
-        raceOpen=false; replay=null; raceScreen=null;
+        raceOpen=false; faqOpen=false; replay=null; raceScreen=null;
         laps[0]=ready.a; laps[1]=ready.b; state.load(ready.comparison); build();
     }
 
@@ -795,7 +861,7 @@ public final class MainActivity extends Activity {
     private void done() { busy=false; progress.setVisibility(View.GONE); getWindow().getDecorView().post(this::offerUpdate); }
 
     @Override public boolean onKeyDown(int code,KeyEvent event) {
-        if (raceOpen) {
+        if (raceOpen || faqOpen) {
             if (code==KeyEvent.KEYCODE_ESCAPE) { closeRace(); return true; }
             return super.onKeyDown(code,event);
         }
@@ -817,7 +883,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (raceOpen) closeRace();
+        if (raceOpen || faqOpen) closeRace();
         else super.onBackPressed();
     }
 

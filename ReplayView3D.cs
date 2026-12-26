@@ -13,12 +13,16 @@ namespace LapDance
         private const double DefaultOrbit = -.28;
         private readonly Comparison data;
         private readonly RaceReplay replay;
-        private readonly Vec overviewCenter;
+        private Vec overviewCenter;
         private readonly Font badgeFont = Theme.Font(9, true);
         private readonly PointF[] left, right, leftLine, rightLine;
         private readonly GroundSpan[] roadSpans, routeSpansA, routeSpansB;
         private readonly bool[] visibleRoad;
         private readonly double circuitSpan;
+        private TrackElevation elevation;
+        private Vec[] terrainLeft, terrainRight, terrainA, terrainB;
+        private GroundSpan[] terrainSpans;
+        private readonly List<TerrainOrder> terrainOrder = new List<TerrainOrder>();
         private readonly List<ScreenFace> cars = new List<ScreenFace>();
         private readonly Vec[] entry = new Vec[4], clipped = new Vec[6];
         private Vec target;
@@ -82,6 +86,61 @@ namespace LapDance
             cameraReady = previous.cameraReady;
         }
 
+        internal void SetElevation(TrackElevation profile, bool reset)
+        {
+            elevation = profile;
+            overviewCenter = new Vec(overviewCenter.X, overviewCenter.Y, profile == null ? 0 : (profile.Minimum + profile.Maximum) / 2);
+            terrainLeft = terrainRight = terrainA = terrainB = null;
+            terrainSpans = null;
+            if (profile != null)
+            {
+                terrainLeft = Raised(left);
+                terrainRight = Raised(right);
+                terrainA = RaisedRoute(data.RouteA);
+                if (replay.HasReference) terrainB = RaisedRoute(data.RouteB);
+                const int stride = 5;
+                terrainSpans = new GroundSpan[(left.Length - 2) / stride + 1];
+                for (int i = 0; i < terrainSpans.Length; i++)
+                {
+                    int first = i * stride, last = Math.Min(left.Length - 1, first + stride);
+                    RectangleF bounds = RectangleF.Union(GroundBounds(left, first, last), GroundBounds(right, first, last));
+                    double low = terrainLeft[first].Z, high = low;
+                    for (int j = first; j <= last; j++)
+                    {
+                        low = Math.Min(low, terrainLeft[j].Z);
+                        high = Math.Max(high, terrainLeft[j].Z);
+                        bounds = Include(bounds, terrainA[j]);
+                        if (terrainB != null) bounds = Include(bounds, terrainB[j]);
+                    }
+                    terrainSpans[i] = new GroundSpan(first, last, bounds, low, high);
+                }
+            }
+            if (reset && !Following) FitTrack();
+            else Frame(true);
+        }
+
+        private static RectangleF Include(RectangleF bounds, Vec point)
+        {
+            return RectangleF.FromLTRB(Math.Min(bounds.Left, (float)point.X), Math.Min(bounds.Top, (float)point.Y),
+                Math.Max(bounds.Right, (float)point.X), Math.Max(bounds.Bottom, (float)point.Y));
+        }
+
+        private Vec[] Raised(PointF[] points)
+        {
+            var raised = new Vec[points.Length];
+            for (int i = 0; i < points.Length; i++)
+                raised[i] = Vec.Ground(points[i], elevation.At(i / (double)(points.Length - 1)));
+            return raised;
+        }
+
+        private Vec[] RaisedRoute(PointF[] route)
+        {
+            var raised = new Vec[left.Length];
+            for (int i = 0; i < raised.Length; i++)
+                raised[i] = Position(route, data.Length * i / (raised.Length - 1));
+            return raised;
+        }
+
         internal void SetFollow(bool enabled)
         {
             if (Following == enabled) return;
@@ -111,9 +170,10 @@ namespace LapDance
         {
             double result = 0;
             double halfWidth = Math.Max(1, Width * .43), halfHeight = Math.Max(1, Height * .40);
-            foreach (PointF point in edge)
+            for (int i = 0; i < edge.Length; i++)
             {
-                Vec location = view.View(Vec.Ground(point));
+                double height = elevation == null ? 0 : terrainLeft[i].Z;
+                Vec location = view.View(Vec.Ground(edge[i], height));
                 double depth = Focal * Math.Max(Math.Abs(location.X) / halfWidth, Math.Abs(location.Y) / halfHeight);
                 result = Math.Max(result, Math.Max(Near, depth) - location.Z + 1);
             }
@@ -223,13 +283,16 @@ namespace LapDance
             using (var lawn = new LinearGradientBrush(ClientRectangle, Color.FromArgb(28, 46, 49), Color.FromArgb(15, 26, 33), 90))
                 g.FillRectangle(lawn, ClientRectangle);
             PaintGrid(g);
-            for (int i = 0; i < roadSpans.Length; i++) visibleRoad[i] = camera.CanSeeGround(roadSpans[i].Bounds);
-            PaintStrip(g, left, right, Color.FromArgb(59, 65, 73));
-            PaintStrip(g, left, leftLine, Color.FromArgb(210, 213, 215));
-            PaintStrip(g, right, rightLine, Color.FromArgb(210, 213, 215));
-            PaintStart(g);
-            PaintRoute(g, data.RouteA, routeSpansA, Theme.Red);
-            if (replay.HasReference) PaintRoute(g, data.RouteB, routeSpansB, Theme.Blue);
+            if (elevation == null)
+            {
+                for (int i = 0; i < roadSpans.Length; i++) visibleRoad[i] = camera.CanSeeGround(roadSpans[i].Bounds);
+                PaintStrip(g, left, right, Color.FromArgb(59, 65, 73));
+                PaintStrip(g, left, leftLine, Color.FromArgb(210, 213, 215));
+                PaintStrip(g, right, rightLine, Color.FromArgb(210, 213, 215));
+                if (visibleRoad[0]) PaintStart(g);
+                PaintRoute(g, data.RouteA, routeSpansA, Theme.Red);
+                if (replay.HasReference) PaintRoute(g, data.RouteB, routeSpansB, Theme.Blue);
+            }
 
             Vec a = Position(data.RouteA, replay.A.Position.Distance);
             Vec b = replay.HasReference ? Position(data.RouteB, replay.B.Position.Distance) : a;
@@ -238,10 +301,73 @@ namespace LapDance
             AddCar(g, a, data.RouteA, replay.A.Position, Theme.Red, overlap);
             if (replay.HasReference) AddCar(g, b, data.RouteB, replay.B.Position, Theme.Blue, overlap);
             cars.Sort((first, second) => second.Depth.CompareTo(first.Depth));
-            foreach (ScreenFace face in cars)
-                using (var fill = new SolidBrush(face.Color)) g.FillPolygon(fill, face.Points);
+            if (elevation == null)
+            {
+                foreach (ScreenFace face in cars) PaintFace(g, face);
+            }
+            else PaintTerrain(g);
             PaintBadge(g, a, Theme.Red, "A", replay.HasReference ? -1 : 0);
             if (replay.HasReference) PaintBadge(g, b, Theme.Blue, "B", 1);
+        }
+
+        private static void PaintFace(Graphics g, ScreenFace face)
+        {
+            using (var fill = new SolidBrush(face.Color)) g.FillPolygon(fill, face.Points);
+        }
+
+        private void PaintTerrain(Graphics g)
+        {
+            terrainOrder.Clear();
+            for (int i = 0; i < terrainSpans.Length; i++)
+            {
+                GroundSpan span = terrainSpans[i];
+                if (!camera.CanSeeGround(span.Bounds, span.Low, span.High)) continue;
+                int middle = (span.First + span.Last) / 2;
+                terrainOrder.Add(new TerrainOrder(i, camera.View((terrainLeft[middle] + terrainRight[middle]) * .5).Z));
+            }
+            terrainOrder.Sort((a, b) => b.Depth.CompareTo(a.Depth));
+            using (var edge = new Pen(Color.FromArgb(210, 213, 215), 1f))
+            using (var red = new Pen(Color.FromArgb(170, Theme.Red), 1.7f))
+            using (var blue = new Pen(Color.FromArgb(170, Theme.Blue), 1.7f))
+            using (var asphalt = new SolidBrush(Color.Black))
+            using (var shape = new GraphicsPath(FillMode.Winding))
+            {
+                int car = 0;
+                foreach (TerrainOrder order in terrainOrder)
+                {
+                    while (car < cars.Count && cars[car].Depth > order.Depth + 4) PaintFace(g, cars[car++]);
+                    GroundSpan span = terrainSpans[order.Index];
+                    shape.Reset();
+                    for (int i = span.First + 1; i <= span.Last; i++)
+                    {
+                        entry[0] = terrainLeft[i - 1]; entry[1] = terrainLeft[i];
+                        entry[2] = terrainRight[i]; entry[3] = terrainRight[i - 1];
+                        PointF[] polygon = Polygon(entry);
+                        if (polygon != null) shape.AddPolygon(polygon);
+                    }
+                    if (shape.PointCount == 0) continue;
+                    Vec slope = terrainLeft[span.Last] - terrainLeft[span.First];
+                    double horizontal = Math.Max(1, Math.Sqrt(slope.X * slope.X + slope.Y * slope.Y));
+                    int light = (int)Values.Clamp(slope.Z / horizontal * 69, -17, 17);
+                    asphalt.Color = Color.FromArgb(59 + light, 65 + light, 73 + light);
+                    g.FillPath(asphalt, shape);
+                    DrawTerrainLine(g, edge, terrainLeft, span);
+                    DrawTerrainLine(g, edge, terrainRight, span);
+                    if (order.Index == 0) PaintStart(g);
+                    DrawTerrainLine(g, red, terrainA, span);
+                    if (terrainB != null) DrawTerrainLine(g, blue, terrainB, span);
+                }
+                while (car < cars.Count) PaintFace(g, cars[car++]);
+            }
+        }
+
+        private void DrawTerrainLine(Graphics g, Pen pen, Vec[] line, GroundSpan span)
+        {
+            for (int i = span.First + 1; i <= span.Last; i++)
+            {
+                PointF from, to;
+                if (Segment(line[i - 1], line[i], out from, out to)) g.DrawLine(pen, from, to);
+            }
         }
 
         private static GroundSpan[] SplitGround(PointF[] a, PointF[] b)
@@ -279,8 +405,9 @@ namespace LapDance
             int extent = (int)Math.Ceiling(Math.Max(circuitSpan * 2.4, distance * 3.2) / major);
             double x = Math.Floor(target.X / major) * major, y = Math.Floor(target.Y / major) * major;
             double span = extent * major;
+            double floor = elevation == null ? 0 : elevation.Minimum - 1.5;
             // Thin distant grid lines fade before they merge into a bright band at the horizon.
-            double fadeDepth = Math.Max(100, Math.Sqrt(Focal * major * camera.Altitude / 1.5));
+            double fadeDepth = Math.Max(100, Math.Sqrt(Focal * major * Math.Max(0, camera.Altitude - floor) / 1.5));
             var pens = new[] {
                 new Pen(Color.FromArgb(29, 153, 184, 182), 1),
                 new Pen(Color.FromArgb(14, 153, 184, 182), 1),
@@ -291,8 +418,8 @@ namespace LapDance
                 for (int i = -extent; i <= extent; i++)
                 {
                     double u = x + i * major, v = y + i * major;
-                    DrawMajorGridLine(g, pens, new Vec(u, y - span, 0), new Vec(u, y + span, 0), fadeDepth);
-                    DrawMajorGridLine(g, pens, new Vec(x - span, v, 0), new Vec(x + span, v, 0), fadeDepth);
+                    DrawMajorGridLine(g, pens, new Vec(u, y - span, floor), new Vec(u, y + span, floor), fadeDepth);
+                    DrawMajorGridLine(g, pens, new Vec(x - span, v, floor), new Vec(x + span, v, floor), fadeDepth);
                 }
             }
             finally { foreach (Pen pen in pens) pen.Dispose(); }
@@ -307,8 +434,8 @@ namespace LapDance
             {
                 double u = x + i * minor, v = y + i * minor;
                 int fade = (int)(36 * (1 - Math.Abs(i) / (double)detail));
-                if (u % major != 0) DrawFadingGridLine(g, new Vec(u, y - span, 0), new Vec(u, y + span, 0), fade);
-                if (v % major != 0) DrawFadingGridLine(g, new Vec(x - span, v, 0), new Vec(x + span, v, 0), fade);
+                if (u % major != 0) DrawFadingGridLine(g, new Vec(u, y - span, floor), new Vec(u, y + span, floor), fade);
+                if (v % major != 0) DrawFadingGridLine(g, new Vec(x - span, v, floor), new Vec(x + span, v, floor), fade);
             }
         }
 
@@ -379,8 +506,8 @@ namespace LapDance
 
         private void PaintStart(Graphics g)
         {
-            if (!visibleRoad[0]) return;
-            Vec l = Vec.Ground(left[0]), r = Vec.Ground(right[0]);
+            Vec l = elevation == null ? Vec.Ground(left[0]) : terrainLeft[0];
+            Vec r = elevation == null ? Vec.Ground(right[0]) : terrainRight[0];
             Vec forward = Forward(data.Center, 0, 4) * .48;
             using (var light = new SolidBrush(Color.FromArgb(222, 224, 226)))
             using (var dark = new SolidBrush(Color.FromArgb(34, 40, 45)))
@@ -429,9 +556,9 @@ namespace LapDance
         {
             // Body heading follows the displayed motion on the schematic.
             Vec forward = Forward(route, sample.Distance, 5);
-            Vec across = new Vec(-forward.Y, forward.X, 0);
+            Vec across = new Vec(-forward.Y, forward.X, 0).Unit;
             double pitch = Values.Clamp(sample.Pitch, -.22, .22), roll = Values.Clamp(sample.Roll, -.28, .28);
-            Vec nose = forward * Math.Cos(pitch) + new Vec(0, 0, Math.Sin(pitch));
+            Vec nose = elevation == null ? forward * Math.Cos(pitch) + new Vec(0, 0, Math.Sin(pitch)) : forward;
             Vec up = Vec.Cross(nose, across);
             Vec side = across * Math.Cos(roll) + up * Math.Sin(roll);
             up = Vec.Cross(nose, side);
@@ -442,7 +569,11 @@ namespace LapDance
             entry[3] = center - forward * 1.9 + across * .9;
             PointF[] shadow = Polygon(entry);
             if (shadow != null)
-                using (var brush = new SolidBrush(Color.FromArgb(88, 5, 8, 10))) g.FillPolygon(brush, shadow);
+            {
+                var face = new ScreenFace(shadow, Color.FromArgb(88, 5, 8, 10), camera.View(center).Z + 1);
+                if (elevation == null) PaintFace(g, face);
+                else cars.Add(face);
+            }
 
             foreach (BodyFace face in CarBody.Faces)
             {
@@ -481,7 +612,10 @@ namespace LapDance
             }
         }
 
-        private Vec Position(PointF[] route, double station) { return Vec.Ground(data.MapAt(route, station)); }
+        private Vec Position(PointF[] route, double station)
+        {
+            return Vec.Ground(data.MapAt(route, station), elevation == null ? 0 : elevation.At(station / data.Length));
+        }
 
         private Vec Forward(PointF[] route, double station, double span)
         {
@@ -545,7 +679,16 @@ namespace LapDance
         {
             internal readonly int First, Last;
             internal readonly RectangleF Bounds;
-            internal GroundSpan(int first, int last, RectangleF bounds) { First = first; Last = last; Bounds = bounds; }
+            internal readonly double Low, High;
+            internal GroundSpan(int first, int last, RectangleF bounds, double low = 0, double high = 0)
+            { First = first; Last = last; Bounds = bounds; Low = low; High = high; }
+        }
+
+        private struct TerrainOrder
+        {
+            internal readonly int Index;
+            internal readonly double Depth;
+            internal TerrainOrder(int index, double depth) { Index = index; Depth = depth; }
         }
 
         private struct Camera
@@ -569,13 +712,24 @@ namespace LapDance
 
             internal bool CanSeeGround(RectangleF bounds)
             {
+                return BoundsMask(bounds, 0) == 0;
+            }
+
+            internal bool CanSeeGround(RectangleF bounds, double low, double high)
+            {
+                int mask = BoundsMask(bounds, low);
+                return mask == 0 || (mask & BoundsMask(bounds, high)) == 0;
+            }
+
+            private int BoundsMask(RectangleF bounds, double height)
+            {
                 // A whole ground span can be skipped when its bounds are outside one view plane.
-                int mask = Outside(View(new Vec(bounds.Left, bounds.Top, 0)));
-                if (mask == 0) return true;
-                mask &= Outside(View(new Vec(bounds.Right, bounds.Top, 0)));
-                if (mask == 0) return true;
-                mask &= Outside(View(new Vec(bounds.Left, bounds.Bottom, 0)));
-                return (mask & Outside(View(new Vec(bounds.Right, bounds.Bottom, 0)))) == 0;
+                int mask = Outside(View(new Vec(bounds.Left, bounds.Top, height)));
+                if (mask == 0) return 0;
+                mask &= Outside(View(new Vec(bounds.Right, bounds.Top, height)));
+                if (mask == 0) return 0;
+                mask &= Outside(View(new Vec(bounds.Left, bounds.Bottom, height)));
+                return mask & Outside(View(new Vec(bounds.Right, bounds.Bottom, height)));
             }
 
             internal int Outside(Vec point)
@@ -607,7 +761,7 @@ namespace LapDance
         {
             internal readonly double X, Y, Z;
             internal Vec(double x, double y, double z) { X = x; Y = y; Z = z; }
-            internal static Vec Ground(PointF point) { return new Vec(point.X, point.Y, 0); }
+            internal static Vec Ground(PointF point, double height = 0) { return new Vec(point.X, point.Y, height); }
             internal double Length { get { return Math.Sqrt(Dot(this, this)); } }
             internal Vec Unit { get { return this * (1 / Length); } }
             internal static double Dot(Vec a, Vec b) { return a.X * b.X + a.Y * b.Y + a.Z * b.Z; }

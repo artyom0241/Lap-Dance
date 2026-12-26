@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Sim racing telemetry and replay analysis")]
-[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.10.0.0")]
 
 namespace LapDance
 {
@@ -18,6 +18,7 @@ namespace LapDance
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
         private readonly Preferences preferences;
+        private readonly ElevationProfiles profiles;
         private readonly Session session;
         private readonly MapView map;
         private readonly ChartView chart, comparisonCharts;
@@ -29,9 +30,10 @@ namespace LapDance
         private readonly ToolTip tips = new ToolTip();
         private TableLayoutPanel root, comparisonPage, workspace, mapCard, chartCard, mapBody;
         private Panel stage;
+        private FaqPage faqPage;
         private RacePanel racePanel;
-        private CapsuleButton comparisonTab;
-        private bool raceOpen, manualUpdate;
+        private CapsuleButton comparisonTab, faqTab;
+        private bool raceOpen, faqOpen, manualUpdate, readingElevation;
         private Label trackTitle, positionTitle, windowSummary, mapNote;
         private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles, race;
         private FlowLayoutPanel sectors;
@@ -45,11 +47,13 @@ namespace LapDance
 
         internal MainForm() : this(true) { }
 
-        internal MainForm(bool persistent)
+        internal MainForm(bool persistent, ElevationProfiles profileStore = null)
         {
             checkUpdates = persistent;
             session = new Session(this);
             preferences = new Preferences(persistent);
+            profiles = profileStore ?? new ElevationProfiles(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LapDance", "TrackProfiles"));
             Ui.English = preferences.English;
             Theme.Apply(preferences.Light, preferences.CurrentPalette);
             Text = "Lap Dance";
@@ -128,6 +132,7 @@ namespace LapDance
         {
             SuspendLayout();
             RacePanel previous = racePanel;
+            bool reopenFaq = faqOpen;
             if (root != null)
             {
                 if (previous != null) { previous.Pause(); stage.Controls.Remove(previous); }
@@ -136,6 +141,7 @@ namespace LapDance
                 comparisonCharts.Parent.Controls.Remove(comparisonCharts);
                 root.Dispose();
             }
+            faqPage = null;
             tips.RemoveAll();
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
@@ -148,11 +154,12 @@ namespace LapDance
             BuildLayout();
             if (previous != null)
             {
-                racePanel = new RacePanel(session.Data, preferences.Map, previous);
+                racePanel = CreateRacePanel(previous);
                 stage.Controls.Add(racePanel);
                 previous.Dispose();
             }
-            ShowTab(raceOpen);
+            if (reopenFaq) ShowFaq();
+            else ShowTab(raceOpen);
             WireDrop(this);
             ResumeLayout(true);
             RefreshLaps();
@@ -176,6 +183,10 @@ namespace LapDance
             race = ActionButton(Ui.T("Гонка", "Race"), 102, glyph: Glyph.Race);
             race.Click += delegate { ShowTab(true); };
             tabs.Controls.Add(comparisonTab); tabs.Controls.Add(race);
+            faqTab = ActionButton("FAQ", 77);
+            faqTab.AccessibleName = Ui.T("Справка и ответы на вопросы", "Help and frequently asked questions");
+            faqTab.Click += delegate { ShowFaq(); };
+            tabs.Controls.Add(faqTab);
             root.Controls.Add(tabs, 0, 1);
             stage = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             root.Controls.Add(stage, 0, 2);
@@ -208,10 +219,12 @@ namespace LapDance
         private void ShowTab(bool replay)
         {
             if (replay && (session.Data == null || readingTelemetry)) return;
+            faqOpen = false;
+            if (faqPage != null) faqPage.Visible = false;
             raceOpen = replay;
             if (replay && racePanel == null)
             {
-                racePanel = new RacePanel(session.Data, preferences.Map, null);
+                racePanel = CreateRacePanel(null);
                 stage.Controls.Add(racePanel);
             }
             if (racePanel != null)
@@ -223,7 +236,31 @@ namespace LapDance
             comparisonPage.Visible = !replay;
             comparisonTab.Primary = !replay; comparisonTab.Invalidate();
             ((CapsuleButton)race).Primary = replay; race.Invalidate();
+            faqTab.Primary = false; faqTab.Invalidate();
             if (!replay && pendingUpdate != null) OfferUpdate();
+        }
+
+        private RacePanel CreateRacePanel(RacePanel previous)
+        {
+            return new RacePanel(session.Data, preferences.Map, previous, profiles.Load(session.Data.A), ImportElevation);
+        }
+
+        private void ShowFaq()
+        {
+            faqOpen = true;
+            raceOpen = false;
+            if (racePanel != null) { racePanel.Pause(); racePanel.Visible = false; }
+            if (faqPage == null)
+            {
+                faqPage = new FaqPage { Dock = DockStyle.Fill };
+                stage.Controls.Add(faqPage);
+            }
+            comparisonPage.Visible = false;
+            faqPage.Visible = true;
+            faqPage.BringToFront();
+            comparisonTab.Primary = false; comparisonTab.Invalidate();
+            ((CapsuleButton)race).Primary = false; race.Invalidate();
+            faqTab.Primary = true; faqTab.Invalidate();
         }
 
         private Control BuildHeader()
@@ -507,7 +544,56 @@ namespace LapDance
             ContextMenuStrip menu = NewMenu();
             menu.Items.Add(MenuItem(Ui.T("Схема", "Diagram"), preferences.Map == TrackMode.Diagram, true, delegate { ChooseMap(TrackMode.Diagram); }));
             menu.Items.Add(MenuItem(Ui.T("Без карты", "Lines only"), preferences.Map == TrackMode.Off, true, delegate { ChooseMap(TrackMode.Off); }));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(MenuItem(Ui.T("Импорт рельефа из .ibt…", "Import elevation from .ibt…"), false, !readingElevation, ImportElevation));
             menu.Show(mapChoice, 0, mapChoice.Height);
+        }
+
+        private async void ImportElevation()
+        {
+            if (readingElevation) return;
+            string file;
+            using (var dialog = new OpenFileDialog {
+                Filter = Ui.T("Телеметрия iRacing", "iRacing telemetry") + " (*.ibt)|*.ibt",
+                Title = Ui.T("Импорт рельефа трассы", "Import track elevation"),
+                CheckFileExists = true, RestoreDirectory = true,
+                InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "telemetry")
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                file = dialog.FileName;
+            }
+            readingElevation = true;
+            if (racePanel != null) racePanel.SetElevationBusy(true);
+            try
+            {
+                TrackElevation.Import imported = await Task.Run(() => {
+                    TrackElevation.Import result = TrackElevation.FromFile(file);
+                    profiles.Save(result);
+                    return result;
+                });
+                if (IsDisposed) return;
+                bool applies = session.Data != null && !session.Data.A.HasWorld &&
+                    imported.Key == TrackElevation.TrackKey(session.Data.A.Track) && imported.Profile.Matches(session.Data.Length);
+                if (applies && racePanel != null) racePanel.SetElevation(imported.Profile);
+                string message = string.Format(Ui.Culture,
+                    Ui.T("{0}\nПрофиль сохранён. Перепад высот {1:0.#} м.", "{0}\nElevation profile saved. Elevation change {1:0.#} m."),
+                    imported.Title, imported.Profile.Maximum - imported.Profile.Minimum);
+                if (!applies) message += Ui.T("\nОн загрузится при открытии подходящего круга.", "\nIt will load when you open a matching lap.");
+                MessageBox.Show(this, message, Ui.T("Рельеф трассы", "Track elevation"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is InvalidDataException || error is UnauthorizedAccessException ||
+                    error is ArgumentException || error is InvalidOperationException)) throw;
+                if (!IsDisposed) MessageBox.Show(this, error.Message, Ui.T("Не удалось импортировать рельеф", "Couldn't import elevation"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally
+            {
+                readingElevation = false;
+                if (!IsDisposed && racePanel != null) racePanel.SetElevationBusy(false);
+            }
         }
 
         internal void ChooseMap(TrackMode mode)
@@ -659,6 +745,7 @@ namespace LapDance
         {
             if (a == null) { a = b; b = null; }
             Comparison comparison = a == null ? null : new Comparison(a, b);
+            if (faqOpen) ShowTab(false);
             if (racePanel != null)
             {
                 ShowTab(false);
@@ -848,7 +935,7 @@ namespace LapDance
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {
             if (key == (Keys.Control | Keys.O)) { SelectLaps(); return true; }
-            if (raceOpen)
+            if (raceOpen || faqOpen)
             {
                 if (key == Keys.Escape) { ShowTab(false); return true; }
                 return base.ProcessCmdKey(ref message, key);

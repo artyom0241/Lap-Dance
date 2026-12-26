@@ -1,19 +1,77 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Web.Script.Serialization;
 
 namespace LapDance
 {
     internal static class OfficialTrackMaps
     {
         private const int HeadingSamples = 96;
+        private static readonly Lazy<Dictionary<int, string>> PathsById = new Lazy<Dictionary<int, string>>(ReadPaths);
+
+        internal static string PathForId(int id)
+        {
+            string path;
+            return id > 0 && PathsById.Value.TryGetValue(id, out path) ? path : null;
+        }
+
+        internal static bool IsClosed(string key)
+        {
+            using (Stream package = OpenPackage())
+            {
+                if (package == null) return true;
+                using (var archive = new ZipArchive(package, ZipArchiveMode.Read))
+                {
+                    ZipArchiveEntry entry = archive.GetEntry(key + ".map");
+                    if (entry == null || entry.Length < 16) return true;
+                    using (var reader = new BinaryReader(entry.Open()))
+                    {
+                        if (reader.ReadUInt32() != 0x314d5249) return true;
+                        reader.ReadInt32();
+                        reader.ReadInt32();
+                        return (reader.ReadInt32() & 1) != 0;
+                    }
+                }
+            }
+        }
+
+        private static Stream OpenPackage()
+        {
+            return typeof(OfficialTrackMaps).Assembly.GetManifestResourceStream("LapDance.IRacing.TrackMaps");
+        }
+
+        private static Dictionary<int, string> ReadPaths()
+        {
+            var paths = new Dictionary<int, string>();
+            using (Stream source = typeof(OfficialTrackMaps).Assembly.GetManifestResourceStream("LapDance.IRacing.TrackIndex"))
+            {
+                if (source == null) return paths;
+                using (var reader = new StreamReader(source, Encoding.UTF8))
+                {
+                    SourceIndex index = new JavaScriptSerializer().Deserialize<SourceIndex>(reader.ReadToEnd());
+                    foreach (SourceGroup group in index.tracks)
+                        foreach (SourceLayout layout in group.configurations)
+                        {
+                            string key = TrackElevation.TrackKey(layout.track_dirpath);
+                            if (key != null) paths[layout.track_id] = key;
+                        }
+                }
+            }
+            return paths;
+        }
+
+        public sealed class SourceIndex { public SourceGroup[] tracks { get; set; } }
+        public sealed class SourceGroup { public SourceLayout[] configurations { get; set; } }
+        public sealed class SourceLayout { public int track_id { get; set; } public string track_dirpath { get; set; } }
 
         internal static TrackMap ForLap(Lap lap)
         {
             string key = lap.Track.Replace('\\', '/').Trim('/').ToLowerInvariant() + ".map";
-            using (Stream package = typeof(OfficialTrackMaps).Assembly.GetManifestResourceStream("LapDance.IRacing.TrackMaps"))
+            using (Stream package = OpenPackage())
             {
                 if (package == null) return null;
                 using (var archive = new ZipArchive(package, ZipArchiveMode.Read))
