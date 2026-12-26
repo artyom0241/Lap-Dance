@@ -137,7 +137,7 @@ final class MapPlot extends View implements Workspace.Listener {
         int from = Math.max(0,(int)Math.floor(start / state.data.step));
         int to = Math.min(scene.routeA.length - 1,(int)Math.ceil(end / state.data.step));
         for (int i = from; i <= to; i++) {
-            Vec a = scene.routeA[i], b = scene.routeB[i];
+            Vec a = scene.routeA[i], b = scene.routeB==null ? a : scene.routeB[i];
             double ax = a.x*cos-a.y*sin, ay = a.x*sin+a.y*cos;
             double bx = b.x*cos-b.y*sin, by = b.x*sin+b.y*cos;
             left = Math.min(left,Math.min(ax,bx)); right = Math.max(right,Math.max(ax,bx));
@@ -174,6 +174,7 @@ final class MapPlot extends View implements Workspace.Listener {
     private void stroke(int color,double width) { pen.setStyle(Paint.Style.STROKE); pen.setColor(color); pen.setStrokeWidth((float)width); }
 
     private static void line(Path path,Vec[] points,double from,double to) {
+        if (points==null) return;
         int n = points.length-1;
         Vec start = at(points,from), end = at(points,to);
         path.moveTo(start.x,start.y);
@@ -201,7 +202,9 @@ final class MapPlot extends View implements Workspace.Listener {
 
     private void lines(Canvas canvas,Path a,Path b,int alpha) {
         stroke(Colors.alpha(colorA(),alpha),1.8*dp/scale); canvas.drawPath(a,pen);
-        stroke(Colors.alpha(colorB(),alpha),1.8*dp/scale); canvas.drawPath(b,pen);
+        if (scene.routeB!=null) {
+            stroke(Colors.alpha(colorB(),alpha),1.8*dp/scale); canvas.drawPath(b,pen);
+        }
     }
 
     private void tint(Canvas canvas,double from,double to,int alpha) {
@@ -229,7 +232,7 @@ final class MapPlot extends View implements Workspace.Listener {
         if (scene == null) {
             fill(colors.muted);
             pen.setTextSize(14*dp); pen.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(english ? "Open two laps to see the track" : "Открой два круга, чтобы увидеть трассу",
+            canvas.drawText(english ? "Open a lap to see the track" : "Открой круг, чтобы увидеть трассу",
                     getWidth()/2f,getHeight()/2f,pen);
             return;
         }
@@ -306,7 +309,7 @@ final class MapPlot extends View implements Workspace.Listener {
             c.restore();
         }
         marker(c,scene.routeA,colorA());
-        marker(c,scene.routeB,colorB());
+        if (scene.routeB!=null) marker(c,scene.routeB,colorB());
     }
 
     private void raceMarker(Canvas c,Vec[] route,double distance,int color,String letter,int side) {
@@ -338,6 +341,7 @@ final class MapPlot extends View implements Workspace.Listener {
         Vec point = world(x,y);
         double limit = 28*dp/scale, best = limit*limit, station = -1;
         for (Vec[] route : new Vec[][]{scene.routeA,scene.routeB}) {
+            if (route==null) continue;
             for (int i = 1; i < route.length; i++) {
                 Vec a = route[i-1], b = route[i];
                 if (point.x<Math.min(a.x,b.x)-limit || point.x>Math.max(a.x,b.x)+limit

@@ -87,14 +87,14 @@ final class TrackData {
     }
 
     private static Scene project(Comparison data, Navarra track) {
-        Vec[] center = new Vec[data.points.length], a = new Vec[center.length], b = new Vec[center.length];
+        Vec[] center = new Vec[data.points.length], a = new Vec[center.length], b = data.hasReference() ? new Vec[center.length] : null;
         for (int i = 0; i < center.length; i++) {
             Pair p = data.points[i];
             double fraction = (double)i / (center.length - 1);
             center[i] = at(track.diagram, fraction);
             Vec n = unit(at(track.diagramNormal, fraction));
             a[i] = center[i].plus(n, p.a.lateral);
-            b[i] = center[i].plus(n, p.b.lateral);
+            if (b!=null) b[i] = center[i].plus(n, p.b.lateral);
         }
         return new Scene(center, a, b, track.diagramLeft,
                 track.diagramRight, track.labels);
@@ -108,8 +108,11 @@ final class TrackData {
             double width = (right - left) * data.step;
             Pair p = data.points[i], first = data.points[left], last = data.points[right];
             double a = p.a.yaw - Math.atan((last.a.lateral - first.a.lateral) / width);
-            double b = p.b.yaw - Math.atan((last.b.lateral - first.b.lateral) / width);
-            double middle = a + angle(b-a)/2;
+            double middle = a;
+            if (data.hasReference()) {
+                double b = p.b.yaw - Math.atan((last.b.lateral - first.b.lateral) / width);
+                middle += angle(b-a)/2;
+            }
             headings[i] = i == 0 ? middle : headings[i-1] + angle(middle-headings[i-1]);
         }
         int radius = Math.min(12, Math.max(1, (int)Math.round(10 / data.step)));
@@ -122,7 +125,7 @@ final class TrackData {
             }
             smooth[i] = total/weights;
         }
-        Vec[] center = new Vec[n], a = new Vec[n], b = new Vec[n];
+        Vec[] center = new Vec[n], a = new Vec[n], b = data.hasReference() ? new Vec[n] : null;
         center[0] = new Vec(0,0);
         for (int i = 1; i < n; i++) {
             double heading = (smooth[i-1]+smooth[i])/2;
@@ -135,7 +138,7 @@ final class TrackData {
             center[i] = center[i].plus(residual, -share);
             Vec normal = new Vec(-Math.sin(smooth[i]),-Math.cos(smooth[i]));
             a[i] = center[i].plus(normal, data.points[i].a.lateral);
-            b[i] = center[i].plus(normal, data.points[i].b.lateral);
+            if (b!=null) b[i] = center[i].plus(normal, data.points[i].b.lateral);
         }
         return new Maps(new Scene(center,a,b,null,null,null), Math.hypot(residual.x,residual.y));
     }

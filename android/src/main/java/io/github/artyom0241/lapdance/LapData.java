@@ -223,24 +223,28 @@ final class LapData {
         final TrackData.Maps maps;
 
         Comparison(Lap a, Lap b, TrackData.Navarra navarra) throws IOException {
-            if (!a.track.equalsIgnoreCase(b.track))
-                throw new Problem("Choose two laps from the same track configuration.", "Нужны два круга одной конфигурации трассы.");
-            if (Math.abs(a.length - b.length) > 1 || a.sectors.length != b.sectors.length) throw differentGrid();
-            for (int i = 0; i < a.sectors.length; i++)
-                if (Math.abs(a.sectors[i].end - b.sectors[i].end) > 1) throw differentGrid();
+            if (b!=null) {
+                if (!a.track.equalsIgnoreCase(b.track))
+                    throw new Problem("Choose two laps from the same track configuration.", "Нужны два круга одной конфигурации трассы.");
+                if (Math.abs(a.length - b.length) > 1 || a.sectors.length != b.sectors.length) throw differentGrid();
+                for (int i = 0; i < a.sectors.length; i++)
+                    if (Math.abs(a.sectors[i].end - b.sectors[i].end) > 1) throw differentGrid();
+            }
             this.a = a; this.b = b;
-            length = Math.min(a.length, b.length);
+            length = hasReference() ? Math.min(a.length, b.length) : a.length;
             int intervals = Math.max(2, Math.min(10000, (int)Math.ceil(length / 2)));
             step = length / intervals;
             points = new Pair[intervals + 1];
             int peak = 0;
             for (int i = 0; i < points.length; i++) {
                 points[i] = at(i * step);
-                if (Math.abs(points[i].offset()) > Math.abs(points[peak].offset())) peak = i;
+                if (hasReference() && Math.abs(points[i].offset()) > Math.abs(points[peak].offset())) peak = i;
             }
             peakOffset = points[peak].distance;
             maps = TrackData.build(this, navarra);
         }
+
+        boolean hasReference() { return b!=null; }
 
         private static Problem differentGrid() {
             return new Problem("Choose laps with matching sector boundaries.", "Нужны два круга с одинаковой разметкой секторов.");
@@ -248,7 +252,9 @@ final class LapData {
 
         Pair at(double d) {
             d = clamp(d, 0, length);
-            double da = d >= length ? a.length : d, db = d >= length ? b.length : d;
+            double da = d >= length ? a.length : d;
+            if (!hasReference()) return new Pair(d,a.at(da),null,a.speed(da),Double.NaN);
+            double db = d >= length ? b.length : d;
             return new Pair(d, a.at(da), b.at(db), a.speed(da), b.speed(db));
         }
     }

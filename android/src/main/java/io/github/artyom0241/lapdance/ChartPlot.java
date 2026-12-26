@@ -78,7 +78,7 @@ final class ChartPlot extends View implements Workspace.Listener {
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) { background=null; dirty=true; }
 
     private static boolean has(Lap lap,boolean rpm) {
-        return lap.ibt!=null && (rpm ? lap.ibt.hasRpm : lap.ibt.hasSteering);
+        return lap!=null && lap.ibt!=null && (rpm ? lap.ibt.hasRpm : lap.ibt.hasSteering);
     }
 
     private boolean available(Channel channel) {
@@ -88,6 +88,7 @@ final class ChartPlot extends View implements Workspace.Listener {
     }
 
     private double value(Pair point,Channel channel,boolean first) {
+        if (!first && !state.data.hasReference()) return Double.NaN;
         Sample sample=first ? point.a : point.b;
         switch(channel) {
             case SPEED: return first ? point.speedA : point.speedB;
@@ -107,7 +108,7 @@ final class ChartPlot extends View implements Workspace.Listener {
             case SPEED: return t("Скорость, км/ч · оценка","Speed, km/h · estimated");
             case GAS: return t("Газ, %","Throttle, %");
             case BRAKE: return t("Тормоз, %","Brake, %");
-            case GEAR: return t("Передача · BLAP","Gear · BLAP");
+            case GEAR: return t("Передача","Gear");
             case RPM: return t("Обороты, об/мин","Engine speed, RPM");
             case STEER: return t("Угол руля, °","Steering angle, °");
             case LINE: return t("Расхождение A − B, м","Line difference A − B, m");
@@ -152,7 +153,7 @@ final class ChartPlot extends View implements Workspace.Listener {
         c.drawColor(colors.plot);
         bands.clear();
         if (state.data==null) {
-            text(c,t("Открой два круга","Open two laps"),getWidth()/2f,getHeight()/2f,colors.muted,14,true,Paint.Align.CENTER);
+            text(c,t("Открой круг","Open a lap"),getWidth()/2f,getHeight()/2f,colors.muted,14,true,Paint.Align.CENTER);
             return;
         }
         float y=4*dp;
@@ -188,7 +189,7 @@ final class ChartPlot extends View implements Workspace.Listener {
             c.drawLine(band.plot.left,band.plot.bottom,band.plot.right,band.plot.bottom,pen);
             c.save(); c.clipRect(band.plot.left,band.plot.top-2*dp,band.plot.right,band.plot.bottom+2*dp);
             trace(c,band,from,to,true);
-            trace(c,band,from,to,false);
+            if (state.data.hasReference()) trace(c,band,from,to,false);
             c.restore();
             double step=nice((band.end-band.start)/Math.max(2,band.plot.width()/(70*dp)));
             for (double d=Math.ceil(band.start/step)*step;d<=band.end+.001;d+=step) {
@@ -242,15 +243,17 @@ final class ChartPlot extends View implements Workspace.Listener {
             c.drawLine(x,band.plot.top,x,band.plot.bottom,pen);
             double a=value(state.point,band.channel,true),b=value(state.point,band.channel,false);
             dot(c,band,x,a,colors.red);
-            dot(c,band,x,b,colors.blue);
+            if (state.data.hasReference()) dot(c,band,x,b,colors.blue);
             if (state.selecting) continue;
             float bx=x+6*dp;
-            if (bx+96*dp>band.plot.right) bx=Math.max(band.plot.left,x-102*dp);
+            float width=(state.data.hasReference() ? 96 : 49)*dp;
+            if (bx+width>band.plot.right) bx=Math.max(band.plot.left,x-width-6*dp);
             float by=band.plot.top+3*dp;
             fill(colors.raised);
-            c.drawRoundRect(bx,by,bx+96*dp,by+16*dp,5*dp,5*dp,pen);
+            c.drawRoundRect(bx,by,bx+width,by+16*dp,5*dp,5*dp,pen);
             int decimals=band.channel==Channel.LINE || band.channel==Channel.GAP ? 2 : band.channel==Channel.SPEED ? 1 : 0;
-            chip(c,bx,by,a,decimals,colors.red); chip(c,bx+48*dp,by,b,decimals,colors.blue);
+            chip(c,bx,by,a,decimals,colors.red);
+            if (state.data.hasReference()) chip(c,bx+48*dp,by,b,decimals,colors.blue);
         }
     }
 

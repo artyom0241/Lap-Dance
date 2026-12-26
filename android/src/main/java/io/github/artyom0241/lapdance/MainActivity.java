@@ -51,7 +51,7 @@ import java.util.concurrent.Executors;
 import static io.github.artyom0241.lapdance.LapData.*;
 
 public final class MainActivity extends Activity {
-    private static final int PAIR=100, FILE_A=101, FILE_B=102, IBT_A=103, IBT_B=104, ALLOW_UPDATE=105;
+    private static final int LAPS=100, FILE_A=101, FILE_B=102, IBT_A=103, IBT_B=104, ALLOW_UPDATE=105;
     private final Workspace state=new Workspace();
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Lap[] laps=new Lap[2];
@@ -321,10 +321,11 @@ public final class MainActivity extends Activity {
 
         boolean compact=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout tabs=row();
-        TextView compareTab=button(t("Сравнение","Comparison"),!raceOpen,this::closeRace);
+        boolean paired=hasReference();
+        TextView compareTab=button(paired ? t("Сравнение","Comparison") : t("Обзор","Overview"),!raceOpen,this::closeRace);
         Glyph.COMPARE.attach(compareTab); inline(tabs,compareTab,0);
         TextView raceTab=button(t("Гонка","Race"),raceOpen,this::openRace);
-        Glyph.RACE.attach(raceTab); raceTab.setEnabled(state.data!=null); raceTab.setAlpha(state.data==null ? .55f : 1);
+        Glyph.RACE.attach(raceTab); raceTab.setEnabled(paired); raceTab.setAlpha(paired ? 1 : .55f);
         inline(tabs,raceTab,6);
         LinearLayout header=row();
         header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
@@ -336,7 +337,7 @@ public final class MainActivity extends Activity {
         progress.setIndeterminateTintList(ColorStateList.valueOf(colors.accent));
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
         header.addView(progress,new LinearLayout.LayoutParams(dp(19),dp(19)));
-        TextView open=button(t("Открыть пару","Open two laps"),true,() -> pick(PAIR));
+        TextView open=button(t("Открыть","Open"),true,() -> pick(LAPS));
         Glyph.FOLDER.attach(open); inline(header,open,5);
         TextView gear=button("",false,this::showSettings);
         gear.setMinWidth(dp(44)); gear.setContentDescription(t("Настройки","Settings")); Glyph.SETTINGS.attach(gear);
@@ -378,11 +379,14 @@ public final class MainActivity extends Activity {
         mapNote=text("",10,colors.muted,false); add(mapCard,mapNote,5);
         add(main,mapCard,8);
 
-        overview=new ChartPlot(this,state,colors,english,true); overview.selection(selectionMode);
-        state.listeners.add(overview);
-        LinearLayout compare=card();
-        add(compare,text(t("Сравнение кругов","Lap comparison"),15,colors.ink,true),0);
-        add(compare,overview,5); add(main,compare,8);
+        overview=null;
+        if (paired) {
+            overview=new ChartPlot(this,state,colors,english,true); overview.selection(selectionMode);
+            state.listeners.add(overview);
+            LinearLayout compare=card();
+            add(compare,text(t("Сравнение кругов","Lap comparison"),15,colors.ink,true),0);
+            add(compare,overview,5); add(main,compare,8);
+        }
         charts=new ChartPlot(this,state,colors,english,false); charts.selection(selectionMode);
         state.listeners.add(charts);
         LinearLayout telemetry=card(), chartHead=row();
@@ -411,7 +415,7 @@ public final class MainActivity extends Activity {
     }
 
     private View sessionTitle() {
-        String layout=t("Сравнение кругов iRacing","iRacing lap comparison");
+        String layout=t("Телеметрия iRacing","iRacing telemetry");
         Lap lap=laps[0]!=null ? laps[0] : laps[1];
         if (lap!=null) {
             String track=lap.track.replace('\\','/'), car=lap.car.replace('\\','/');
@@ -429,7 +433,8 @@ public final class MainActivity extends Activity {
         TextView chip=text(slot==0 ? "A" : "B",13,hue,true);
         chip.setGravity(Gravity.CENTER); chip.setBackground(shape(Colors.mix(colors.surface,hue,.13),30,0));
         top.addView(chip,new LinearLayout.LayoutParams(dp(24),dp(24)));
-        TextView driver=text(lap==null ? t("Выбрать круг","Choose lap") :
+        String empty=slot==0 ? t("Выбрать круг","Choose lap") : t("Добавить круг","Add a lap");
+        TextView driver=text(lap==null ? empty :
             lap.driver.isEmpty() ? lap.filename : lap.driver,12,colors.ink,true);
         singleLine(driver);
         LinearLayout.LayoutParams width=new LinearLayout.LayoutParams(0,-2,1);
@@ -445,8 +450,11 @@ public final class MainActivity extends Activity {
     }
 
     private View metric(int i) {
-        String[] names={t("ПОЗИЦИЯ","DISTANCE"),t("ДЕЛЬТА A − B","TIME DELTA A − B"),t("РАСХОЖДЕНИЕ","LINE DIFFERENCE"),
-            t("СКОРОСТЬ A / B","SPEED A / B"),t("ГАЗ A / B","THROTTLE A / B"),t("ТОРМОЗ A / B","BRAKE A / B")};
+        boolean paired=hasReference();
+        String suffix=paired ? " A / B" : "";
+        String[] names={t("ПОЗИЦИЯ","DISTANCE"),paired ? t("ДЕЛЬТА A − B","TIME DELTA A − B") : t("ВРЕМЯ ОТ СТАРТА","ELAPSED TIME"),
+            paired ? t("РАСХОЖДЕНИЕ","LINE DIFFERENCE") : t("ПЕРЕДАЧА","GEAR"),
+            t("СКОРОСТЬ","SPEED")+suffix,t("ГАЗ","THROTTLE")+suffix,t("ТОРМОЗ","BRAKE")+suffix};
         LinearLayout field=card(); field.setPadding(dp(8),dp(7),dp(6),dp(7));
         metricNames[i]=text(names[i],8,colors.muted,true); singleLine(metricNames[i]); field.addView(metricNames[i]);
         readings[i]=text("—",i==3?12:14,i==1?colors.accent:colors.ink,true); singleLine(readings[i]);
@@ -462,7 +470,7 @@ public final class MainActivity extends Activity {
         TextView ibt=button("IBT ▾",false,this::ibtMenu);
         ibt.setContentDescription(t("Подключить IBT","Attach IBT")); inline(controls,ibt,5);
         if (state.data!=null) {
-            inline(controls,button("A ↔ B",false,this::swap),5);
+            if (hasReference()) inline(controls,button("A ↔ B",false,this::swap),5);
             space(controls); inline(controls,button(t("Весь круг","Full lap"),false,this::full),4);
         }
         HorizontalScrollView strip=new HorizontalScrollView(this);
@@ -472,7 +480,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openRace() {
-        if (busy || state.data==null || raceOpen) return;
+        if (busy || !hasReference() || raceOpen) return;
         if (replay==null) replay=new RaceReplay(state.data);
         raceOpen=true;
         build();
@@ -490,14 +498,15 @@ public final class MainActivity extends Activity {
         LinearLayout layout=column(), chips=row(), summary=row();
         Comparison data=state.data;
         for (int i=0;i<data.a.sectors.length;i++) {
-            final Sector a=data.a.sectors[i],b=data.b.sectors[i];
-            inline(chips,button("S"+(i+1)+" "+numbers.signed(a.seconds-b.seconds,2),false,() -> state.window(a.start,a.end,true)),i==0?0:5);
+            final Sector a=data.a.sectors[i];
+            String duration=data.hasReference() ? numbers.signed(a.seconds-data.b.sectors[i].seconds,2) : numbers.value(a.seconds,2);
+            inline(chips,button("S"+(i+1)+" "+duration,false,() -> state.window(a.start,a.end,true)),i==0?0:5);
         }
         HorizontalScrollView scroll=new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false); scroll.addView(chips); add(layout,scroll,0);
         windowSummary=text("",12,colors.accent,true);
         summary.addView(windowSummary); space(summary);
-        inline(summary,button(t("Макс. расхождение","Largest line gap"),false,this::peak),4);
+        if (data.hasReference()) inline(summary,button(t("Макс. расхождение","Largest line gap"),false,this::peak),4);
         add(layout,summary,5); return layout;
     }
 
@@ -506,24 +515,37 @@ public final class MainActivity extends Activity {
         if (point==null) return;
         metricNames[0].setText(state.pinned ? t("ТОЧКА ЗАКРЕПЛЕНА","POSITION PINNED") : t("ПОЗИЦИЯ","DISTANCE"));
         readings[0].setText(numbers.value(point.distance,0)+t(" м"," m"));
-        readings[1].setText(numbers.signed(point.gap(),3)+t(" с"," s"));
-        String direction=Math.abs(point.offset())<.05 ? "" : point.offset()>0 ? t(" левее"," left") : t(" правее"," right");
-        readings[2].setText(numbers.value(Math.abs(point.offset()),1)+t(" м"," m")+direction);
-        readings[3].setText(numbers.value(point.speedA,0)+" / "+numbers.value(point.speedB,0)+t(" км/ч"," km/h"));
-        readings[4].setText(numbers.value(point.a.gas*100,0)+" / "+numbers.value(point.b.gas*100,0)+" %");
-        readings[5].setText(numbers.value(point.a.brake*100,0)+" / "+numbers.value(point.b.brake*100,0)+" %");
-        if (rangeChanged && windowSummary!=null) windowSummary.setText((state.section()?t("Отрезок","Section"):t("Круг","Lap"))+"   "+
-                numbers.signed(state.data.at(state.end).gap()-state.data.at(state.start).gap(),3)+t(" с"," s"));
+        if (hasReference()) {
+            readings[1].setText(numbers.signed(point.gap(),3)+t(" с"," s"));
+            String direction=Math.abs(point.offset())<.05 ? "" : point.offset()>0 ? t(" левее"," left") : t(" правее"," right");
+            readings[2].setText(numbers.value(Math.abs(point.offset()),1)+t(" м"," m")+direction);
+            readings[3].setText(numbers.value(point.speedA,0)+" / "+numbers.value(point.speedB,0)+t(" км/ч"," km/h"));
+            readings[4].setText(numbers.value(point.a.gas*100,0)+" / "+numbers.value(point.b.gas*100,0)+" %");
+            readings[5].setText(numbers.value(point.a.brake*100,0)+" / "+numbers.value(point.b.brake*100,0)+" %");
+        } else {
+            readings[1].setText(numbers.lap(point.a.time));
+            readings[2].setText(point.a.gear==0 ? "N" : Integer.toString(point.a.gear));
+            readings[3].setText(numbers.value(point.speedA,0)+t(" км/ч"," km/h"));
+            readings[4].setText(numbers.value(point.a.gas*100,0)+" %");
+            readings[5].setText(numbers.value(point.a.brake*100,0)+" %");
+        }
+        if (rangeChanged && windowSummary!=null) {
+            Pair start=state.data.at(state.start),end=state.data.at(state.end);
+            String duration=hasReference() ? numbers.signed(end.gap()-start.gap(),3)+t(" с"," s") : numbers.lap(end.a.time-start.a.time);
+            windowSummary.setText((state.section()?t("Отрезок","Section"):t("Круг","Lap"))+"   "+duration);
+        }
     }
+
+    private boolean hasReference() { return state.data!=null && state.data.hasReference(); }
 
     private void full() { if (state.data!=null) state.window(0,state.data.length,true); }
     private void peak() {
-        if (state.data==null) return;
+        if (!hasReference()) return;
         double d=state.data.peakOffset;
         state.window(d-65,d+65,true); state.point(d,true);
     }
     private void swap() {
-        if (busy || state.data==null) return;
+        if (busy || !hasReference()) return;
         Lap a=laps[0],b=laps[1];
         submit(() -> prepare(b,a),result -> apply((Prepared)result));
     }
@@ -531,7 +553,8 @@ public final class MainActivity extends Activity {
     private String selectionLabel() { return selectionMode ? t("Выбор ✓","Select ✓") : t("Выбор","Select"); }
     private void toggleSelection() {
         selectionMode=!selectionMode; state.cancelPreview();
-        map.selection(selectionMode); charts.selection(selectionMode); overview.selection(selectionMode);
+        map.selection(selectionMode); charts.selection(selectionMode);
+        if (overview!=null) overview.selection(selectionMode);
         mapSelect.setText(selectionLabel()); chartSelect.setText(selectionLabel()); updateMapMode();
     }
 
@@ -609,10 +632,10 @@ public final class MainActivity extends Activity {
             Lap lap=laps[i];
             if (lap==null || lap.optimal) continue;
             String letter=i==0 ? "A" : "B";
-            labels.add(t("Открыть IBT для ","Open IBT for ")+letter);
+            labels.add(hasReference() ? t("Открыть IBT для ","Open IBT for ")+letter : t("Открыть IBT","Open IBT"));
             actions.add(() -> pick(slot==0?IBT_A:IBT_B));
             if (lap.ibt!=null) {
-                labels.add(t("Убрать IBT у ","Remove IBT from ")+letter);
+                labels.add(hasReference() ? t("Убрать IBT у ","Remove IBT from ")+letter : t("Убрать IBT","Remove IBT"));
                 actions.add(() -> { lap.ibt=null; build(); });
             }
         }
@@ -628,7 +651,7 @@ public final class MainActivity extends Activity {
         if (busy) return;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("*/*");
-        if (request==PAIR) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+        if (request==LAPS) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         try { startActivityForResult(intent,request); }
         catch (android.content.ActivityNotFoundException unavailable) {
             Toast.makeText(this,t("На устройстве нет системного выбора файлов.","No system document picker is installed."),Toast.LENGTH_LONG).show();
@@ -644,7 +667,7 @@ public final class MainActivity extends Activity {
             else finishUpdate(t("Установка не разрешена.","Installation permission was not granted."));
             return;
         }
-        if (resultCode!=RESULT_OK || data==null || busy || request<PAIR || request>IBT_B) return;
+        if (resultCode!=RESULT_OK || data==null || busy || request<LAPS || request>IBT_B) return;
         List<Uri> files=new ArrayList<>();
         ClipData clip=data.getClipData();
         if (clip!=null) {
@@ -653,10 +676,10 @@ public final class MainActivity extends Activity {
                 if (uri!=null) files.add(uri);
             }
         } else if (data.getData()!=null) files.add(data.getData());
-        int required=request==PAIR?2:1;
-        if (files.size()!=required) {
-            Toast.makeText(this,required==2 ? t("Выбери два круга или открой их по одному в A и B.",
-                    "Select two laps or open them individually in A and B.") : t("Выбери один файл.","Select one file."),
+        int maximum=request==LAPS ? 2 : 1;
+        if (files.isEmpty() || files.size()>maximum) {
+            Toast.makeText(this,maximum==2 ? t("Выбери один или два файла круга.",
+                    "Select one or two lap files.") : t("Выбери один файл.","Select one file."),
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -669,7 +692,7 @@ public final class MainActivity extends Activity {
         Lap a=laps[0],b=laps[1];
         submit(() -> {
             Lap first=readLap(files.get(0));
-            if (request==PAIR) return prepare(first,readLap(files.get(1)));
+            if (request==LAPS) return prepare(first,files.size()==2 ? readLap(files.get(1)) : null);
             return request==FILE_A ? prepare(first,b) : prepare(a,first);
         },result -> apply((Prepared)result));
     }
@@ -711,7 +734,8 @@ public final class MainActivity extends Activity {
         Prepared(Lap a,Lap b,Comparison c) { this.a=a; this.b=b; comparison=c; }
     }
     private Prepared prepare(Lap a,Lap b) throws IOException {
-        return new Prepared(a,b,a!=null && b!=null ? new Comparison(a,b,navarra) : null);
+        if (a==null) { a=b; b=null; }
+        return new Prepared(a,b,a!=null ? new Comparison(a,b,navarra) : null);
     }
     private void apply(Prepared ready) {
         if (raceScreen!=null) raceScreen.pause();

@@ -317,7 +317,7 @@ namespace LapDance
             for (int i = left; i <= right; i++)
             {
                 PointF a = Rotate(routeA[i].X, routeA[i].Y);
-                PointF b = Rotate(routeB[i].X, routeB[i].Y);
+                PointF b = routeB == null ? a : Rotate(routeB[i].X, routeB[i].Y);
                 x1 = Math.Min(x1, Math.Min(a.X, b.X));
                 x2 = Math.Max(x2, Math.Max(a.X, b.X));
                 y1 = Math.Min(y1, Math.Min(a.Y, b.Y));
@@ -381,7 +381,7 @@ namespace LapDance
         {
             if (session.Data == null)
             {
-                Theme.CenterText(g, ClientRectangle, Ui.T("Открой два круга", "Open two laps"), Ui.T("Перетащи сюда файлы .blap или .olap.", "Drop .blap or .olap files here."));
+                Theme.CenterText(g, ClientRectangle, Ui.T("Открой круг", "Open a lap"), Ui.T("Перетащи сюда файлы .blap или .olap.", "Drop .blap or .olap files here."));
                 return;
             }
             Comparison data = session.Data;
@@ -413,7 +413,8 @@ namespace LapDance
         private void DrawLines(Graphics g, PointF[] a, PointF[] b, int opacity)
         {
             using (Pen red = Theme.TrackPen(Color.FromArgb(opacity, LineA), 2.05f)) g.DrawLines(red, a);
-            using (Pen blue = Theme.TrackPen(Color.FromArgb(opacity, LineB), 2.05f)) g.DrawLines(blue, b);
+            if (b != null)
+                using (Pen blue = Theme.TrackPen(Color.FromArgb(opacity, LineB), 2.05f)) g.DrawLines(blue, b);
         }
 
         private void DrawRangeLines(Graphics g, double from, double to)
@@ -423,6 +424,7 @@ namespace LapDance
 
         private PointF[] Trace(PointF[] route, double from, double to)
         {
+            if (route == null) return null;
             Comparison data = session.Data;
             int first = (int)Math.Floor(from / data.Step) + 1;
             int last = (int)Math.Ceiling(to / data.Step) - 1;
@@ -467,7 +469,7 @@ namespace LapDance
             }
             double ahead = ArrowStation(data.Length);
             DrawMarker(g, RouteA, LineA, ahead);
-            DrawMarker(g, RouteB, LineB, ahead);
+            if (data.HasReference) DrawMarker(g, RouteB, LineB, ahead);
         }
 
         protected override Rectangle CursorBounds()
@@ -482,19 +484,22 @@ namespace LapDance
                 return Rectangle.Intersect(ClientRectangle, markers);
             }
             double ahead = ArrowStation(data.Length);
-            Rectangle dirty = BoundsOf(new[] {
-                Screen(data.MapAt(routeA, session.Cursor)), Screen(data.MapAt(routeA, ahead)),
-                Screen(data.MapAt(routeB, session.Cursor)), Screen(data.MapAt(routeB, ahead))
-            });
+            Rectangle dirty = MarkerBounds(routeA, ahead);
+            if (routeB != null) dirty = Rectangle.Union(dirty, MarkerBounds(routeB, ahead));
             if (session.HasPreview)
             {
                 double lo = session.PreviewStart, hi = session.PreviewEnd;
                 if (!linesOnly) dirty = Rectangle.Union(dirty, BoundsOf(RoadSection(lo, hi)));
                 dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeA, lo, hi)));
-                dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeB, lo, hi)));
+                if (routeB != null) dirty = Rectangle.Union(dirty, BoundsOf(Trace(routeB, lo, hi)));
             }
             dirty.Inflate(10, 10);
             return Rectangle.Intersect(ClientRectangle, dirty);
+        }
+
+        private Rectangle MarkerBounds(PointF[] route, double ahead)
+        {
+            return BoundsOf(new[] { Screen(session.Data.MapAt(route, session.Cursor)), Screen(session.Data.MapAt(route, ahead)) });
         }
 
         private double ArrowStation(double length)
@@ -580,6 +585,7 @@ namespace LapDance
 
         private PointF[] Project(PointF[] line)
         {
+            if (line == null) return null;
             PointF[] result = new PointF[line.Length];
             for (int i = 0; i < line.Length; i++) result[i] = Screen(line[i]);
             return result;
@@ -648,6 +654,7 @@ namespace LapDance
             PointF test = World(point);
             double radius = 24 / WorldScale, closest = radius * radius;
             double first = ClosestStation(RouteA, test, radius, data.Step, ref closest);
+            if (!data.HasReference) return first;
             double second = ClosestStation(RouteB, test, radius, data.Step, ref closest);
             return second >= 0 ? second : first;
         }

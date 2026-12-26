@@ -51,14 +51,20 @@ namespace LapDance
         {
             if (session.Data == null)
             {
+                Array.Clear(bands, 0, bands.Length);
                 if (overview)
                     Theme.CenterText(g, ClientRectangle, Ui.T("Разница между кругами", "Lap comparison"), "");
                 else
                     Theme.CenterText(g, ClientRectangle, Ui.T("Телеметрия по дистанции", "Telemetry by distance"),
-                        Ui.T("Открой пару файлов, чтобы сравнить круги.", "Open two lap files to compare them."));
+                        Ui.T("Открой один или два файла круга.", "Open one or two lap files."));
                 return;
             }
             Comparison data = session.Data;
+            if (overview && !data.HasReference)
+            {
+                Array.Clear(bands, 0, bands.Length);
+                return;
+            }
             int missing = 0, lastAvailable = 0;
             for (int i = 0; i < channels.Length; i++)
             {
@@ -118,7 +124,7 @@ namespace LapDance
 
         private static bool HasChannel(Lap lap, bool rpm)
         {
-            return lap.Telemetry != null && (rpm ? lap.Telemetry.HasRpm : lap.Telemetry.HasSteering);
+            return lap != null && lap.Telemetry != null && (rpm ? lap.Telemetry.HasRpm : lap.Telemetry.HasSteering);
         }
 
         private double SetScale(ref Band band, int first, int last)
@@ -180,7 +186,7 @@ namespace LapDance
             GraphicsState state = g.Save();
             g.SetClip(new Rectangle(plot.Left, plot.Top - 1, plot.Width + 1, plot.Height + 3), CombineMode.Intersect);
             DrawTrace(g, band, first, last, true);
-            DrawTrace(g, band, first, last, false);
+            if (session.Data.HasReference) DrawTrace(g, band, first, last, false);
             g.Restore(state);
         }
 
@@ -258,13 +264,13 @@ namespace LapDance
                     g.DrawLine(line, x, band.Plot.Top, x, band.Plot.Bottom);
                     double a = Value(point, band.Channel, true), b = Value(point, band.Channel, false);
                     DrawDot(g, band, x, a, red);
-                    DrawDot(g, band, x, b, blue);
+                    if (session.Data.HasReference) DrawDot(g, band, x, b, blue);
                     if (band.Plot.Height >= 32 && !session.HasPreview)
                     {
                         Rectangle box = ReadoutBox(band, (int)x);
                         using (GraphicsPath chip = Chrome.Rounded(box, 5)) g.FillPath(background, chip);
                         DrawReadout(g, box.X + 4, box.Y + 2, a, band.Channel, red);
-                        DrawReadout(g, box.X + 54, box.Y + 2, b, band.Channel, blue);
+                        if (session.Data.HasReference) DrawReadout(g, box.X + 54, box.Y + 2, b, band.Channel, blue);
                     }
                 }
             }
@@ -278,9 +284,9 @@ namespace LapDance
                 g.FillRectangle(fill, x, band.Plot.Top, stop - x, band.Plot.Height);
         }
 
-        private static Rectangle ReadoutBox(Band band, int x)
+        private Rectangle ReadoutBox(Band band, int x)
         {
-            const int width = 108;
+            int width = session.Data.HasReference ? 108 : 58;
             int left = x + width + 7 > band.Plot.Right ? Math.Max(band.Plot.Left, x - width - 7) : x + 7;
             return new Rectangle(left, band.Plot.Top + 3, width, 16);
         }
@@ -301,6 +307,7 @@ namespace LapDance
 
         private double Value(PairPoint point, Channel channel, bool isA)
         {
+            if (!isA && !session.Data.HasReference) return double.NaN;
             Sample sample = isA ? point.A : point.B;
             switch (channel)
             {
@@ -323,7 +330,7 @@ namespace LapDance
                 case Channel.Speed: return Ui.T("Скорость, км/ч · оценка", "Speed, km/h · estimated");
                 case Channel.Throttle: return Ui.T("Газ, %", "Throttle, %");
                 case Channel.Brake: return Ui.T("Тормоз, %", "Brake, %");
-                case Channel.Gear: return Ui.T("Передача · BLAP", "Gear · BLAP");
+                case Channel.Gear: return Ui.T("Передача", "Gear");
                 case Channel.Rpm: return Ui.T("Обороты двигателя, об/мин", "Engine speed, RPM");
                 case Channel.Steering: return Ui.T("Угол руля, °", "Steering wheel angle, °");
                 case Channel.LineDifference: return Ui.T("Расхождение A − B, м", "Line difference A − B, m");

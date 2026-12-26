@@ -1,8 +1,8 @@
 # Lap Dance
 
-Windows-приложение для сравнения двух кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3 с одной конфигурации трассы и с одинаковой разметкой секторов.
+Приложение для анализа кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3. Для сравнения нужна одна конфигурация трассы и одинаковая разметка секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.2)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.3.0)
 
 Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
 
@@ -10,7 +10,7 @@ Windows-приложение для сравнения двух кругов iRa
 
 ## Круги и управление
 
-- Запусти скачанный EXE и нажми **Открыть пару**. Файлы можно также выбрать по отдельности в панелях A и B или перетащить из Проводника. Обычно круги лежат в `Documents\iRacing\lapfiles`.
+- Нажми **Открыть** и выбери один файл для обзора или два для сравнения. К открытому кругу можно добавить второй через панель B. Файлы также можно перетащить из Проводника. Обычно круги лежат в `Documents\iRacing\lapfiles`.
 - `A ↔ B` меняет круги местами. Положительная дельта означает, что A проигрывает B. BLAP содержит сохранённый лучший круг, OLAP объединяет лучшие секторы.
 - Круг A показан красным, круг B — синим. При наведении на траекторию или график маркеры показывают положение и направление движения. Клик закрепляет точку, `Esc` снимает фиксацию. `←` и `→` сдвигают точку на 2 м, с `Shift` на 20 м.
 - Чтобы выбрать участок, зажми ЛКМ и протяни вдоль траектории на карте или по графику. Полотно подсветится во время перетаскивания. Отпусти ЛКМ, чтобы приблизить участок на карте и графиках. `Esc` отменяет выделение на карте, пока кнопка удерживается.
@@ -42,7 +42,7 @@ Windows-приложение для сравнения двух кругов iRa
 
 ## English quick start
 
-Use **Open two laps** to choose matching iRacing lap files. Hover over a trace or chart to see the shared position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme, palette, and language and checks for updates. The map menu switches between **Diagram** and **Lines only**. Open the **Race** tab and enable **Follow** to keep both laps in view.
+Use **Open** to review one lap or compare two compatible files. Add a reference later in slot B. Hover over a trace or chart to see the position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme, palette, and language and checks for updates. In **Race**, enable **Follow** to keep both laps in view.
 
 ## Сборка
 

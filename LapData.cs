@@ -246,21 +246,23 @@ namespace LapDance
         internal readonly PointF[] DiagramA, DiagramB;
         internal readonly NavarraMap DetailedMap;
         internal readonly double PeakOffsetDistance, ClosureError;
+        internal bool HasReference { get { return B != null; } }
 
         internal Comparison(Lap a, Lap b)
         {
-            if (!string.Equals(a.Track, b.Track, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException(Ui.T("Нужны два круга одной конфигурации трассы.", "Choose two laps from the same track configuration.") + "\n\nA: " + Values.LayoutLabel(a.Track) + "\nB: " + Values.LayoutLabel(b.Track));
-            if (Math.Abs(a.Length - b.Length) > 1 || a.Sectors.Length != b.Sectors.Length)
-                throw new InvalidDataException(Ui.T("У кругов разные версии разметки трассы. Нужны круги с одной версии.", "The lap files use different versions of the track layout."));
-            for (int i = 0; i < a.Sectors.Length; i++)
+            if (b != null)
             {
-                if (Math.Abs(a.Sectors[i].End - b.Sectors[i].End) > 1)
-                    throw new InvalidDataException(Ui.T("Границы секторов не совпадают. Нужны круги с одной версии трассы.", "The sector boundaries differ. Choose laps from the same version of the track."));
+                if (!string.Equals(a.Track, b.Track, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(Ui.T("Нужны два круга одной конфигурации трассы.", "Choose two laps from the same track configuration.") + "\n\nA: " + Values.LayoutLabel(a.Track) + "\nB: " + Values.LayoutLabel(b.Track));
+                if (Math.Abs(a.Length - b.Length) > 1 || a.Sectors.Length != b.Sectors.Length)
+                    throw new InvalidDataException(Ui.T("У кругов разные версии разметки трассы. Нужны круги с одной версии.", "The lap files use different versions of the track layout."));
+                for (int i = 0; i < a.Sectors.Length; i++)
+                    if (Math.Abs(a.Sectors[i].End - b.Sectors[i].End) > 1)
+                        throw new InvalidDataException(Ui.T("Границы секторов не совпадают. Нужны круги с одной версии трассы.", "The sector boundaries differ. Choose laps from the same version of the track."));
             }
             A = a;
             B = b;
-            Length = Math.Min(a.Length, b.Length);
+            Length = HasReference ? Math.Min(a.Length, b.Length) : a.Length;
             int intervals = Math.Max(2, Math.Min(10000, (int)Math.Ceiling(Length / 2)));
             Step = Length / intervals;
             Points = new PairPoint[intervals + 1];
@@ -269,7 +271,7 @@ namespace LapDance
             {
                 PairPoint pair = At(i * Step);
                 Points[i] = pair;
-                if (Math.Abs(pair.Offset) > peak)
+                if (HasReference && Math.Abs(pair.Offset) > peak)
                 {
                     peak = Math.Abs(pair.Offset);
                     PeakOffsetDistance = pair.Distance;
@@ -277,7 +279,7 @@ namespace LapDance
             }
             Center = new PointF[Points.Length];
             RouteA = new PointF[Points.Length];
-            RouteB = new PointF[Points.Length];
+            if (HasReference) RouteB = new PointF[Points.Length];
             DetailedMap = NavarraMap.ForLap(a);
             if (DetailedMap == null) ClosureError = BuildMap();
             else
@@ -285,7 +287,7 @@ namespace LapDance
                 if (DetailedMap.Diagram != null)
                 {
                     DiagramA = new PointF[Points.Length];
-                    DiagramB = new PointF[Points.Length];
+                    if (HasReference) DiagramB = new PointF[Points.Length];
                 }
                 BuildDetailedMap();
             }
@@ -298,13 +300,13 @@ namespace LapDance
                 PointF left;
                 DetailedMap.At(Points[i].Distance, out Center[i], out left);
                 RouteA[i] = Shift(Center[i], left.X, left.Y, Points[i].A.Lateral);
-                RouteB[i] = Shift(Center[i], left.X, left.Y, Points[i].B.Lateral);
+                if (HasReference) RouteB[i] = Shift(Center[i], left.X, left.Y, Points[i].B.Lateral);
                 if (DiagramA != null)
                 {
                     PointF diagramCenter;
                     DetailedMap.Diagram.At((double)i / (Points.Length - 1), out diagramCenter, out left);
                     DiagramA[i] = Shift(diagramCenter, left.X, left.Y, Points[i].A.Lateral);
-                    DiagramB[i] = Shift(diagramCenter, left.X, left.Y, Points[i].B.Lateral);
+                    if (HasReference) DiagramB[i] = Shift(diagramCenter, left.X, left.Y, Points[i].B.Lateral);
                 }
             }
         }
@@ -314,8 +316,14 @@ namespace LapDance
             distance = Values.Clamp(distance, 0, Length);
             bool finish = distance >= Length;
             double distanceA = finish ? A.Length : distance;
-            double distanceB = finish ? B.Length : distance;
-            return new PairPoint { Distance = distance, A = A.At(distanceA), B = B.At(distanceB), SpeedA = A.EstimatedSpeed(distanceA), SpeedB = B.EstimatedSpeed(distanceB) };
+            PairPoint point = new PairPoint { Distance = distance, A = A.At(distanceA), SpeedA = A.EstimatedSpeed(distanceA) };
+            if (HasReference)
+            {
+                double distanceB = finish ? B.Length : distance;
+                point.B = B.At(distanceB);
+                point.SpeedB = B.EstimatedSpeed(distanceB);
+            }
+            return point;
         }
 
         internal PointF MapAt(PointF[] line, double distance)
@@ -334,8 +342,12 @@ namespace LapDance
                 int left = Math.Max(0, i - 1), right = Math.Min(Points.Length - 1, i + 1);
                 double width = (right - left) * Step;
                 double a = Points[i].A.Yaw - Math.Atan((Points[right].A.Lateral - Points[left].A.Lateral) / width);
-                double b = Points[i].B.Yaw - Math.Atan((Points[right].B.Lateral - Points[left].B.Lateral) / width);
-                double middle = a + Values.Angle(b - a) / 2;
+                double middle = a;
+                if (HasReference)
+                {
+                    double b = Points[i].B.Yaw - Math.Atan((Points[right].B.Lateral - Points[left].B.Lateral) / width);
+                    middle += Values.Angle(b - a) / 2;
+                }
                 headings[i] = i == 0 ? middle : headings[i - 1] + Values.Angle(middle - headings[i - 1]);
             }
             double[] smooth = new double[headings.Length];
@@ -364,7 +376,7 @@ namespace LapDance
                 float nx = (float)-Math.Sin(smooth[i]);
                 float ny = (float)-Math.Cos(smooth[i]);
                 RouteA[i] = Shift(Center[i], nx, ny, Points[i].A.Lateral);
-                RouteB[i] = Shift(Center[i], nx, ny, Points[i].B.Lateral);
+                if (HasReference) RouteB[i] = Shift(Center[i], nx, ny, Points[i].B.Lateral);
             }
             return Math.Sqrt(residual.X * residual.X + residual.Y * residual.Y);
         }
