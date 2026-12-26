@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -8,7 +10,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
 
 namespace LapDance
 {
@@ -32,11 +34,14 @@ namespace LapDance
         private FlowLayoutPanel sectors;
         private string directory;
         private bool readingTelemetry;
+        private readonly bool checkUpdates;
+        private ReleaseCheck pendingUpdate;
 
         internal MainForm() : this(true) { }
 
         internal MainForm(bool persistent)
         {
+            checkUpdates = persistent;
             session = new Session(this);
             preferences = new Preferences(persistent);
             Ui.English = preferences.English;
@@ -60,10 +65,41 @@ namespace LapDance
             map.MouseEnter += delegate { if (ContainsFocus) map.Focus(); };
             chart.MouseEnter += delegate { if (ContainsFocus) chart.Focus(); };
             comparisonCharts.MouseEnter += delegate { if (ContainsFocus) comparisonCharts.Focus(); };
-            map.SetMode(preferences.Map);
             session.ViewChanged += UpdateWindow;
             session.CursorChanged += UpdateReadout;
             RebuildUi();
+        }
+
+        protected override async void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!checkUpdates) return;
+            ReleaseCheck update = await Task.Run(() => ReleaseCheck.Find(typeof(MainForm).Assembly.GetName().Version));
+            if (IsDisposed || Disposing) return;
+            pendingUpdate = update;
+            OfferUpdate();
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            if (pendingUpdate != null) BeginInvoke(new Action(OfferUpdate));
+        }
+
+        private void OfferUpdate()
+        {
+            if (pendingUpdate == null || IsDisposed || !ContainsFocus) return;
+            ReleaseCheck update = pendingUpdate;
+            pendingUpdate = null;
+            string title = Ui.T("Доступно обновление", "Update available");
+            string text = Ui.T("Вышла Lap Dance {0}. Скачать новую версию с GitHub?", "Lap Dance {0} is available. Download it from GitHub?");
+            if (MessageBox.Show(this, string.Format(text, update.Version), title, MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try { Process.Start(new ProcessStartInfo(update.Url) { UseShellExecute = true }); }
+            catch (Win32Exception)
+            {
+                MessageBox.Show(this, Ui.T("Не удалось открыть браузер.", "Couldn't open the browser."), title);
+            }
         }
 
         private void RebuildUi()
@@ -161,7 +197,7 @@ namespace LapDance
             race = ActionButton(Ui.T("Гонка", "Race"), 82);
             race.Click += delegate {
                 if (session.Data == null || readingTelemetry) return;
-                using (RaceForm replay = new RaceForm(session.Data, map.Mode, Icon))
+                using (RaceForm replay = new RaceForm(session.Data, Icon))
                     replay.ShowDialog(this);
             };
             actions.Controls.Add(race);
@@ -451,10 +487,8 @@ namespace LapDance
 
         private void ShowMapMenu()
         {
-            bool photoAvailable = session.Data != null && session.Data.DetailedMap != null;
             ContextMenuStrip menu = NewMenu();
             menu.Items.Add(MenuItem(Ui.T("Схема", "Diagram"), preferences.Map == TrackMode.Diagram, true, delegate { ChooseMap(TrackMode.Diagram); }));
-            menu.Items.Add(MenuItem(Ui.T("Аэрофото Navarra", "Navarra aerial photo"), preferences.Map == TrackMode.Photo, photoAvailable, delegate { ChooseMap(TrackMode.Photo); }));
             menu.Items.Add(MenuItem(Ui.T("Выключить карту", "Hide map"), preferences.Map == TrackMode.Off, true, delegate { ChooseMap(TrackMode.Off); }));
             menu.Show(mapChoice, 0, mapChoice.Height);
         }
@@ -533,10 +567,7 @@ namespace LapDance
         private void ApplyMapMode()
         {
             TrackMode effective = preferences.Map;
-            bool photoAvailable = session.Data != null && session.Data.DetailedMap != null;
-            if (effective == TrackMode.Photo && !photoAvailable) effective = TrackMode.Diagram;
             bool hidden = effective == TrackMode.Off;
-            map.SetMode(effective);
             workspace.ColumnStyles[0].SizeType = hidden ? SizeType.Absolute : SizeType.Percent;
             workspace.ColumnStyles[0].Width = hidden ? 0 : 48;
             mapCard.Visible = !hidden;
@@ -547,7 +578,7 @@ namespace LapDance
             chartBody.RowStyles[1].Height = hidden ? 29 : 0;
             if (comparisonCharts.Parent != owner) owner.Controls.Add(comparisonCharts, 0, 1);
             mapChoice.Text = effective == TrackMode.Off ? Ui.T("Карта выкл. ▾", "Map off ▾") :
-                effective == TrackMode.Photo ? Ui.T("Аэрофото ▾", "Aerial photo ▾") : Ui.T("Карта-схема ▾", "Track diagram ▾");
+                Ui.T("Карта-схема ▾", "Track diagram ▾");
             UpdateMapNote();
         }
 
@@ -658,16 +689,11 @@ namespace LapDance
             string hint = Ui.T("ЛКМ вдоль траектории выделяет участок. Зажми колёсико для сдвига. Веди мышь с ПКМ влево или вправо для поворота. Прокрутка меняет масштаб.",
                 "Left-drag along a line to select. Middle-drag to pan. Hold the right button and drag sideways to rotate. Scroll to zoom.");
             mapNote.Text = Ui.T("ЛКМ — участок · СКМ — сдвиг · ПКМ — поворот", "LMB selects · MMB pans · RMB rotates");
-            if (detailed && map.Mode == TrackMode.Diagram && data.DetailedMap.Diagram != null)
+            if (detailed && data.DetailedMap.Diagram != null)
             {
                 mapNote.Text += Ui.T("  |  Повороты 1–15", "  |  Turns 1–15");
                 hint += "\n" + Ui.T("Схема привязана к дистанции круга. Геометрия поворотов условная.",
                     "The diagram follows lap distance. Corner geometry is schematic.");
-            }
-            else if (detailed)
-            {
-                mapNote.Text += "  |  PNOA 2023 · SCNE · CC BY 4.0";
-                hint += "\n" + Ui.T("Привязка кругов к снимку приблизительная.", "Lap alignment to the aerial image is approximate.");
             }
             else if (data != null && data.ClosureError / data.Length > 0.05)
                 hint += "\n" + Ui.T("Форма трассы приблизительная. Точные поперечные смещения видны на графике.", "Approximate track shape. Use the chart for lateral distances.");

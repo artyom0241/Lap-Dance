@@ -2,7 +2,6 @@ package io.github.artyom0241.lapdance;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -23,33 +22,27 @@ final class RaceScreen extends LinearLayout {
     private final MapPlot map;
     private final RaceHud a,b;
     private final SeekBar timeline;
-    private final TextView play,rate,time,mapStyle,mapNote;
-    private final Runnable loadPhoto;
+    private final TextView play,rate,time;
     private final Runnable frame=this::advance;
     private boolean scrubbing,resume;
     private int speed=1,previous=-1;
 
     RaceScreen(Context context,Colors colors,boolean english,boolean wide,RaceReplay replay,
-               LapData.Comparison data,int mapMode,Bitmap photo,RaceScreen previousScreen,Runnable leave,Runnable loadPhoto) {
+               LapData.Comparison data,RaceScreen previousScreen,Runnable leave) {
         super(context);
-        this.colors=colors; this.english=english; this.replay=replay; this.loadPhoto=loadPhoto;
+        this.colors=colors; this.english=english; this.replay=replay;
         numbers=new Numbers(english);
         for (int i=0; i<RATES.length; i++) if (RATES[i]==replay.rate()) speed=i;
         setOrientation(VERTICAL);
         mapState=new Workspace();
-        mapState.mode=previousScreen!=null ? previousScreen.mapState.activeMode() :
-            mapMode==Workspace.PHOTO ? Workspace.PHOTO : Workspace.DIAGRAM;
         mapState.load(data);
         map=new MapPlot(context,mapState,colors,english,replay);
         if (previousScreen!=null) map.restore(previousScreen.map);
-        map.photo(photo);
         mapState.listeners.add(map);
 
         LinearLayout header=panel(HORIZONTAL,5);
         TextView title=text(t("Гонка","Race"),19,colors.ink,true);
         header.addView(title,new LayoutParams(0,-2,1));
-        mapStyle=button("",false,() -> setMap(mapState.activeMode()==Workspace.PHOTO ? Workspace.DIAGRAM : Workspace.PHOTO));
-        if (data.maps.photo!=null) chip(header,mapStyle,3);
         chip(header,button(t("Вся карта","Fit map"),false,map::fitWhole),4);
         chip(header,button(t("Назад","Back"),false,leave),4);
         addView(header,new LayoutParams(-1,-2));
@@ -103,7 +96,7 @@ final class RaceScreen extends LinearLayout {
         LinearLayout mapPanel=panel(VERTICAL,1);
         mapPanel.setClipToOutline(true);
         mapPanel.addView(map,new LayoutParams(-1,0,1));
-        mapNote=text("",10,colors.muted,false);
+        TextView mapNote=text(t("Палец — сдвиг · два пальца — зум и поворот","Drag to pan · pinch or twist to navigate"),10,colors.muted,false);
         mapNote.setPadding(dp(6),dp(3),dp(6),dp(4));
         mapPanel.addView(mapNote,new LayoutParams(-1,-2));
         body.addView(mapPanel,wide ? new LayoutParams(0,-1,1) : new LayoutParams(-1,0,1));
@@ -119,13 +112,10 @@ final class RaceScreen extends LinearLayout {
         LayoutParams second=new LayoutParams(0,-1,1);
         second.leftMargin=dp(5);
         instruments.addView(b,second);
-        mapAppearance();
         redraw(true);
     }
 
-    boolean wantsPhoto() { return mapState.activeMode()==Workspace.PHOTO; }
 
-    void photo(Bitmap image) { map.photo(image); }
 
     void pause() { replay.pause(); redraw(true); }
 
@@ -133,19 +123,6 @@ final class RaceScreen extends LinearLayout {
         if (replay.playing) replay.pause();
         else replay.play();
         redraw(true);
-    }
-
-    private void setMap(int mode) {
-        mapState.mode(mode);
-        map.fitWhole();
-        mapAppearance();
-        if (wantsPhoto()) loadPhoto.run();
-    }
-
-    private void mapAppearance() {
-        mapStyle.setText(wantsPhoto() ? t("Схема","Diagram") : t("Аэрофото","Aerial"));
-        mapNote.setText(wantsPhoto() ? "PNOA 2023 · SCNE · CC BY 4.0" :
-            t("Палец — сдвиг · два пальца — зум и поворот","Drag to pan · pinch or twist to navigate"));
     }
 
     private void advance() { replay.advance(); redraw(false); }

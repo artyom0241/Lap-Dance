@@ -5,7 +5,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
@@ -22,7 +21,7 @@ final class MapPlot extends View implements Workspace.Listener {
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final float dp, slop;
     private final Path road = new Path(), routeA = new Path(), routeB = new Path(), range = new Path();
-    private Bitmap photo, background;
+    private Bitmap background;
     private Scene scene;
     private double centerX, centerY, scale = 1, rotation, cos = 1, sin;
     private boolean dirty = true, navigated, selecting, moved, multi;
@@ -46,7 +45,6 @@ final class MapPlot extends View implements Workspace.Listener {
         sceneChanged();
     }
 
-    void photo(Bitmap image) { photo = image; refresh(); }
     void selection(boolean on) { selecting = on; }
     void fitWhole() {
         if (state.data == null) return;
@@ -73,7 +71,7 @@ final class MapPlot extends View implements Workspace.Listener {
     }
 
     private void sceneChanged() {
-        scene = state.data == null ? null : state.activeMode() == Workspace.PHOTO ? state.data.maps.photo : state.data.maps.diagram;
+        scene = state.data == null ? null : state.data.maps.diagram;
         road.reset(); routeA.reset(); routeB.reset();
         if (scene != null) {
             if (scene.left != null) closedRibbon(road,scene.left,scene.right,0,1);
@@ -170,10 +168,6 @@ final class MapPlot extends View implements Workspace.Listener {
     }
 
     private void lines(Canvas canvas,Path a,Path b,int alpha) {
-        if (scene.coverage != null) {
-            stroke(Colors.alpha(0x131416,Math.min(185,alpha)),3.7*dp/scale);
-            canvas.drawPath(a,pen); canvas.drawPath(b,pen);
-        }
         stroke(Colors.alpha(colorA(),alpha),1.8*dp/scale); canvas.drawPath(a,pen);
         stroke(Colors.alpha(colorB(),alpha),1.8*dp/scale); canvas.drawPath(b,pen);
     }
@@ -182,8 +176,7 @@ final class MapPlot extends View implements Workspace.Listener {
         double length = state.data.length;
         range.reset();
         if (scene.left != null) {
-            double meters = scene.coverage == null ? length : state.data.a.length;
-            closedRibbon(range,scene.left,scene.right,clamp(from/meters,0,1),clamp(to/meters,0,1));
+            closedRibbon(range,scene.left,scene.right,clamp(from/length,0,1),clamp(to/length,0,1));
             fill(Colors.alpha(colors.blue,alpha));
         } else {
             line(range,scene.center,from/length,to/length);
@@ -209,11 +202,7 @@ final class MapPlot extends View implements Workspace.Listener {
             return;
         }
         canvas.save(); transform(canvas);
-        if (scene.coverage != null && photo != null) {
-            float[] r = scene.coverage;
-            fill(0xffffffff);
-            canvas.drawBitmap(photo,null,new RectF(r[0],r[1],r[0]+r[2],r[1]+r[3]),pen);
-        } else if (scene.left != null) {
+        if (scene.left != null) {
             fill(colors.light ? Colors.mix(colors.plot,colors.ink,.25) : 0xffe9e9ef);
             canvas.drawPath(road,pen);
         } else {

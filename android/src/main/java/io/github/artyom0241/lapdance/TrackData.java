@@ -22,49 +22,28 @@ final class TrackData {
 
     static final class Scene {
         final Vec[] center, routeA, routeB, left, right, labels;
-        final float[] coverage;
-        Scene(Vec[] center, Vec[] a, Vec[] b, Vec[] left, Vec[] right, Vec[] labels, float[] coverage) {
+        Scene(Vec[] center, Vec[] a, Vec[] b, Vec[] left, Vec[] right, Vec[] labels) {
             this.center = center; routeA = a; routeB = b; this.left = left; this.right = right;
-            this.labels = labels; this.coverage = coverage;
+            this.labels = labels;
         }
     }
 
     static final class Maps {
-        final Scene diagram, photo;
+        final Scene diagram;
         final double closureError;
-        Maps(Scene diagram, Scene photo, double closureError) {
-            this.diagram = diagram; this.photo = photo; this.closureError = closureError;
+        Maps(Scene diagram, double closureError) {
+            this.diagram = diagram; this.closureError = closureError;
         }
     }
 
     static final class Navarra {
-        final Vec[] geo, geoNormal, photoLeft, photoRight;
         final Vec[] diagram, diagramNormal, diagramLeft, diagramRight, labels;
-        final float[] coverage;
-        final double length;
 
-        Navarra(InputStream axisFile, InputStream edgesFile, InputStream diagramFile) throws IOException {
-            ByteBuffer axis = buffer(axisFile, 256 * 1024);
-            if (axis.remaining() < 32 || axis.getInt() != 0x3152564e) throw invalid();
-            length = axis.getDouble();
-            int count = axis.getInt();
-            if (!(length > 0) || count < 3 || count > 10000 || axis.remaining() != 16 + count * 16) throw invalid();
-            coverage = new float[] {number(axis),number(axis),number(axis),number(axis)};
-            if (!(coverage[2] > 0 && coverage[3] > 0)) throw invalid();
-            geo = new Vec[count]; geoNormal = new Vec[count];
-            for (int i = 0; i < count; i++) {
-                geo[i] = vector(axis); geoNormal[i] = vector(axis);
-            }
-            ByteBuffer edges = buffer(edgesFile, 256 * 1024);
-            if (edges.remaining() < 12 + count * 8 || edges.getInt() != 0x3153564e || edges.getInt() != count) throw invalid();
-            photoLeft = new Vec[count]; photoRight = new Vec[count];
-            for (int i = 0; i < count; i++) {
-                photoLeft[i] = geo[i].plus(geoNormal[i], number(edges));
-                photoRight[i] = geo[i].plus(geoNormal[i], -number(edges));
-            }
+        Navarra(InputStream diagramFile) throws IOException {
             ByteBuffer outline = buffer(diagramFile, 256 * 1024);
-            if (outline.remaining() != 12 + (count + 15) * 8 || outline.getInt() != 0x3144564e || outline.getInt() != count)
-                throw invalid();
+            if (outline.remaining() < 12 || outline.getInt() != 0x3144564e) throw invalid();
+            int count = outline.getInt();
+            if (count < 3 || count > 10000 || outline.remaining() != 4 + (count + 15) * 8) throw invalid();
             double width = number(outline);
             if (!(width >= 5 && width <= 30)) throw invalid();
             diagram = new Vec[count]; diagramNormal = new Vec[count]; labels = new Vec[15];
@@ -104,24 +83,21 @@ final class TrackData {
 
     static Maps build(Comparison data, Navarra track) {
         if (track == null || !track.supports(data.a)) return fallback(data);
-        Scene diagram = project(data, track, false), photo = project(data, track, true);
-        return new Maps(diagram, photo, 0);
+        return new Maps(project(data,track), 0);
     }
 
-    private static Scene project(Comparison data, Navarra track, boolean photo) {
-        Vec[] axis = photo ? track.geo : track.diagram;
-        Vec[] normal = photo ? track.geoNormal : track.diagramNormal;
+    private static Scene project(Comparison data, Navarra track) {
         Vec[] center = new Vec[data.points.length], a = new Vec[center.length], b = new Vec[center.length];
         for (int i = 0; i < center.length; i++) {
             Pair p = data.points[i];
-            double fraction = photo ? p.distance / track.length : (double)i / (center.length - 1);
-            center[i] = at(axis, fraction);
-            Vec n = unit(at(normal, fraction));
+            double fraction = (double)i / (center.length - 1);
+            center[i] = at(track.diagram, fraction);
+            Vec n = unit(at(track.diagramNormal, fraction));
             a[i] = center[i].plus(n, p.a.lateral);
             b[i] = center[i].plus(n, p.b.lateral);
         }
-        return new Scene(center, a, b, photo ? track.photoLeft : track.diagramLeft,
-                photo ? track.photoRight : track.diagramRight, photo ? null : track.labels, photo ? track.coverage : null);
+        return new Scene(center, a, b, track.diagramLeft,
+                track.diagramRight, track.labels);
     }
 
     private static Maps fallback(Comparison data) {
@@ -161,6 +137,6 @@ final class TrackData {
             a[i] = center[i].plus(normal, data.points[i].a.lateral);
             b[i] = center[i].plus(normal, data.points[i].b.lateral);
         }
-        return new Maps(new Scene(center,a,b,null,null,null,null), null, Math.hypot(residual.x,residual.y));
+        return new Maps(new Scene(center,a,b,null,null,null), Math.hypot(residual.x,residual.y));
     }
 }

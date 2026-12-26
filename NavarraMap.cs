@@ -13,18 +13,14 @@ namespace LapDance
         private readonly PointF[] axis;
         private readonly PointF[] normals;
         private readonly double length;
-        internal readonly RectangleF Coverage;
-        internal readonly Bitmap Photo;
         internal readonly TrackSurface Surface;
         internal readonly TrackDiagram Diagram;
 
-        private NavarraMap(double length, RectangleF coverage, PointF[] axis, PointF[] normals, Bitmap photo, TrackSurface surface, TrackDiagram diagram)
+        private NavarraMap(double length, PointF[] axis, PointF[] normals, TrackSurface surface, TrackDiagram diagram)
         {
             this.length = length;
-            Coverage = coverage;
             this.axis = axis;
             this.normals = normals;
-            Photo = photo;
             Surface = surface;
             Diagram = diagram;
         }
@@ -61,19 +57,18 @@ namespace LapDance
         {
             Assembly assembly = typeof(NavarraMap).Assembly;
             using (Stream geometry = assembly.GetManifestResourceStream("LapDance.Navarra.Axis"))
-            using (Stream aerial = assembly.GetManifestResourceStream("LapDance.Navarra.Photo"))
             using (Stream edges = assembly.GetManifestResourceStream("LapDance.Navarra.Surface"))
             using (Stream diagram = assembly.GetManifestResourceStream("LapDance.Navarra.Diagram"))
             {
-                if (geometry == null || aerial == null) return null;
+                if (geometry == null) return null;
                 using (BinaryReader file = new BinaryReader(geometry))
                 {
                     if (file.ReadUInt32() != 0x3152564e) return null; // NVR1
                     double length = file.ReadDouble();
                     int count = file.ReadInt32();
-                    RectangleF coverage = new RectangleF(file.ReadSingle(), file.ReadSingle(), file.ReadSingle(), file.ReadSingle());
-                    if (count < 2 || count > 12000 || geometry.Length != 32L + count * 16L || length <= 0 || coverage.Width <= 0 || coverage.Height <= 0)
+                    if (count < 2 || count > 12000 || geometry.Length != 32L + count * 16L || length <= 0)
                         return null;
+                    geometry.Position = 32;
                     PointF[] axis = new PointF[count], normals = new PointF[count];
                     for (int i = 0; i < count; i++)
                     {
@@ -82,8 +77,7 @@ namespace LapDance
                     }
                     TrackSurface surface = edges == null ? null : TrackSurface.Read(edges, axis, normals);
                     TrackDiagram layout = TrackDiagram.Read(diagram, count);
-                    using (Bitmap image = new Bitmap(aerial))
-                        return new NavarraMap(length, coverage, axis, normals, new Bitmap(image), surface, layout);
+                    return new NavarraMap(length, axis, normals, surface, layout);
                 }
             }
         }

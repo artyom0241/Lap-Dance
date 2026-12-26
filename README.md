@@ -2,9 +2,11 @@
 
 Windows-приложение для сравнения двух кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3 с одной конфигурации трассы и с одинаковой разметкой секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.1.0)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.1.1)
 
 Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
+
+При запуске приложение проверяет релизы GitHub и предлагает скачать версию новее установленной. Кнопка в уведомлении открывает скачивание в браузере.
 
 ## Круги и управление
 
@@ -29,19 +31,18 @@ Windows-приложение для сравнения двух кругов iRa
 
 В меню **Настройки** можно менять тему, палитру и язык. Тёмные палитры — янтарная, GitHub Dark, Nord, Dracula и Tokyo Night. Светлые — GitHub Light, Solarized Light, Nord Snow, Rosé Pine Dawn и Catppuccin Latte. Приложение запоминает последнюю палитру каждой темы, язык и режим карты в `%LOCALAPPDATA%\LapDance\preferences.ini`.
 
-Для **Navarra Speed Circuit** (`navarra\speedlong`) меню карты даёт три режима.
+Меню карты позволяет показать схему или убрать карту, чтобы расширить графики.
 
 - **Схема** показывает оцифрованный контур с номерами поворотов 1–15. Контур привязан к дистанции круга, чтобы совместить его с обеими траекториями и выделением на графиках.
-- **Аэрофото** показывает PNOA 2023 с полным окружением и видимыми поребриками. Эта съёмка предшествует перестройке реальной Navarra в 2024 году и подходит для длинной конфигурации в файлах iRacing.
 - **Выключить карту** разворачивает графики на всю ширину.
 
-Геометрия контура на схеме условная. BLAP/OLAP содержат поперечные смещения, по которым вычисляется разница между траекториями в метрах. Абсолютное положение относительно поребрика на аэрофото приблизительное из-за привязки к снимку. Для других трасс доступна схема формы круга, восстановленная по курсу машины.
+Номерная схема **Navarra Speed Circuit** (`navarra\speedlong`) привязана к дистанции круга. Геометрия контура условная, а разница между траекториями вычисляется по поперечным смещениям в BLAP/OLAP. Для других трасс форма круга восстанавливается по курсу машины.
 
 [Картографический источник и привязка](maps/ATTRIBUTION.md) · [Формат BLAP v3](https://github.com/BoYanZh/GhostCarGenerator/blob/master/docs/iracing-v3-lap-format.md)
 
 ## English quick start
 
-Use **Open two laps** to choose matching iRacing lap files. Hover over a trace or chart to see the shared position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme and language. The map menu switches between **Diagram**, **Navarra aerial photo** and **Hide map**.
+Use **Open two laps** to choose matching iRacing lap files. Hover over a trace or chart to see the shared position and direction. Left-drag along a line on the map or across a chart to highlight a section and release to zoom. Middle-drag to pan, right-drag sideways to rotate, and scroll to zoom. **Fit map** resets the rotation and shows the full track. Click to pin and press `Esc` to release. **IBT data** adds RPM and steering wheel angle from a matching recording. **Settings** changes the theme and language. The map menu switches between **Diagram** and **Hide map**.
 
 ## Сборка
 

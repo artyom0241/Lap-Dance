@@ -190,7 +190,6 @@ namespace LapDance
         private PointF centerAtPress;
         private double rotationAtPress;
         private double selectionStart;
-        internal TrackMode Mode { get; private set; }
         internal double ZoomFactor { get { return zoom; } }
 
         private TrackDiagram ActiveDiagram
@@ -198,7 +197,7 @@ namespace LapDance
             get
             {
                 Comparison data = session.Data;
-                return Mode == TrackMode.Diagram && data != null && data.DetailedMap != null ? data.DetailedMap.Diagram : null;
+                return data != null && data.DetailedMap != null ? data.DetailedMap.Diagram : null;
             }
         }
 
@@ -258,15 +257,6 @@ namespace LapDance
             if (session.Data == null) return;
             SetRotation(0);
             FitRange(0, session.Data.Points.Length - 1);
-        }
-
-        internal void SetMode(TrackMode mode)
-        {
-            if (Mode == mode) return;
-            bool wasDiagram = ActiveDiagram != null;
-            Mode = mode;
-            if (wasDiagram != (ActiveDiagram != null)) FitSelection();
-            else InvalidateLayer();
         }
 
         private void FitRange(int left, int right)
@@ -344,49 +334,39 @@ namespace LapDance
                 return;
             }
             Comparison data = session.Data;
-            bool aerial = data.DetailedMap != null && Mode == TrackMode.Photo;
             TrackDiagram diagram = ActiveDiagram;
-            if (aerial) DrawAerial(g, data.DetailedMap);
             if (diagram != null)
             {
                 Color road = Theme.IsLight ? Theme.Mix(Theme.Plot, Theme.Text, .26) : Color.FromArgb(233, 233, 239);
                 using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(diagram.Surface.Asphalt), FillMode.Alternate);
             }
-            else if (!aerial && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
-            else if (!aerial)
+            else if (data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
+            else
                 using (Pen baseLine = Theme.TrackPen(Theme.Track, 9)) g.DrawLines(baseLine, Project(data.Center));
             if (session.HasSection)
             {
                 DrawRoadTint(g, session.Start, session.End, 69);
-                DrawLines(g, Project(RouteA), Project(RouteB), aerial, 146);
-                DrawRangeLines(g, session.Start, session.End, aerial);
+                DrawLines(g, Project(RouteA), Project(RouteB), 146);
+                DrawRangeLines(g, session.Start, session.End);
             }
-            else DrawLines(g, Project(RouteA), Project(RouteB), aerial, 255);
+            else DrawLines(g, Project(RouteA), Project(RouteB), 255);
             if (diagram != null) DrawTurnLabels(g, diagram);
             else
             {
-                DrawRouteMarks(g, data, aerial);
-                DrawScale(g, aerial);
+                DrawRouteMarks(g, data);
+                DrawScale(g);
             }
         }
 
-        private void DrawLines(Graphics g, PointF[] a, PointF[] b, bool aerial, int opacity)
+        private void DrawLines(Graphics g, PointF[] a, PointF[] b, int opacity)
         {
-            if (aerial)
-            {
-                using (Pen outline = Theme.TrackPen(Color.FromArgb(Math.Min(196, opacity), 18, 19, 20), 4.4f))
-                {
-                    g.DrawLines(outline, a);
-                    g.DrawLines(outline, b);
-                }
-            }
             using (Pen red = Theme.TrackPen(Color.FromArgb(opacity, LineA), 2.05f)) g.DrawLines(red, a);
             using (Pen blue = Theme.TrackPen(Color.FromArgb(opacity, LineB), 2.05f)) g.DrawLines(blue, b);
         }
 
-        private void DrawRangeLines(Graphics g, double from, double to, bool aerial)
+        private void DrawRangeLines(Graphics g, double from, double to)
         {
-            DrawLines(g, Trace(RouteA, from, to), Trace(RouteB, from, to), aerial, 255);
+            DrawLines(g, Trace(RouteA, from, to), Trace(RouteB, from, to), 255);
         }
 
         private PointF[] Trace(PointF[] route, double from, double to)
@@ -431,7 +411,7 @@ namespace LapDance
             if (session.HasPreview)
             {
                 DrawRoadTint(g, session.PreviewStart, session.PreviewEnd, 116);
-                DrawRangeLines(g, session.PreviewStart, session.PreviewEnd, Mode == TrackMode.Photo);
+                DrawRangeLines(g, session.PreviewStart, session.PreviewEnd);
             }
             double ahead = ArrowStation(data.Length);
             DrawMarker(g, RouteA, LineA, ahead);
@@ -546,32 +526,6 @@ namespace LapDance
             using (Pen stripe = Theme.TrackPen(Theme.KerbWhite, 1.7f)) g.DrawLine(stripe, Screen(surface.Left[0]), Screen(surface.Right[0]));
         }
 
-        private void DrawAerial(Graphics g, NavarraMap detailed)
-        {
-            RectangleF visible = RectangleF.Intersect(detailed.Coverage, ExtentOf(new[] {
-                World(Point.Empty), World(new Point(Width, 0)), World(new Point(0, Height)), World(new Point(Width, Height))
-            }));
-            if (visible.Width <= 0 || visible.Height <= 0) return;
-            float scaleX = detailed.Photo.Width / detailed.Coverage.Width;
-            float scaleY = detailed.Photo.Height / detailed.Coverage.Height;
-            RectangleF source = new RectangleF((visible.X - detailed.Coverage.X) * scaleX, (visible.Y - detailed.Coverage.Y) * scaleY,
-                                               visible.Width * scaleX, visible.Height * scaleY);
-            GraphicsState previous = g.Save();
-            g.InterpolationMode = IsNavigating ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            PointF corner = Screen(visible.Location);
-            if (rotation == 0)
-            {
-                PointF opposite = Screen(new PointF(visible.Right, visible.Bottom));
-                g.DrawImage(detailed.Photo, RectangleF.FromLTRB(corner.X, corner.Y, opposite.X, opposite.Y), source, GraphicsUnit.Pixel);
-            }
-            else
-                g.DrawImage(detailed.Photo, new[] { corner,
-                    Screen(new PointF(visible.Right, visible.Top)), Screen(new PointF(visible.Left, visible.Bottom))
-                }, source, GraphicsUnit.Pixel);
-            g.Restore(previous);
-        }
-
         private PointF[] Project(PointF[] line)
         {
             PointF[] result = new PointF[line.Length];
@@ -594,7 +548,7 @@ namespace LapDance
             }
         }
 
-        private void DrawRouteMarks(Graphics g, Comparison data, bool aerial)
+        private void DrawRouteMarks(Graphics g, Comparison data)
         {
             using (Font font = Theme.Font(8, true))
             using (SolidBrush brush = new SolidBrush(Theme.Muted))
@@ -605,13 +559,6 @@ namespace LapDance
                     if (!ClientRectangle.Contains(Point.Round(screen))) continue;
                     g.FillRectangle(brush, screen.X - 2, screen.Y - 2, 4, 4);
                     string label = index == 0 ? Ui.T("Старт", "Start") : "S" + (index + 1);
-                    if (aerial)
-                    {
-                        SizeF text = g.MeasureString(label, font);
-                        using (SolidBrush background = new SolidBrush(Color.FromArgb(226, Theme.Plot)))
-                        using (GraphicsPath chip = Chrome.Rounded(new RectangleF(screen.X + 6, screen.Y - 21, text.Width + 4, text.Height + 2), 4))
-                            g.FillPath(background, chip);
-                    }
                     Theme.TextAt(g, label, font, Theme.Text, screen.X + 8, screen.Y - 20);
                 }
             }
@@ -627,16 +574,13 @@ namespace LapDance
             using (SolidBrush brush = new SolidBrush(color)) g.FillEllipse(brush, point.X - 4, point.Y - 4, 8, 8);
         }
 
-        private void DrawScale(Graphics g, bool aerial)
+        private void DrawScale(Graphics g)
         {
             double upper = Math.Min(105, Width / 4) / WorldScale;
             double meters = Theme.NiceStep(upper / 2.25);
             float length = (float)(meters * WorldScale);
             float left = 16, y = Height - 16;
-            if (aerial)
-                using (SolidBrush background = new SolidBrush(Color.FromArgb(218, Theme.Plot)))
-                    g.FillRectangle(background, left - 6, y - 21, Math.Max(48, length + 12), 27);
-            using (Pen pen = new Pen(aerial ? Theme.Text : Theme.Muted, 1.3f))
+            using (Pen pen = new Pen(Theme.Muted, 1.3f))
             {
                 g.DrawLine(pen, left, y, left + length, y);
                 g.DrawLine(pen, left, y - 4, left, y);
@@ -750,14 +694,8 @@ namespace LapDance
             else if (!dragged) session.Point(selectionStart, true);
         }
 
-        private bool IsNavigating
-        {
-            get { return dragged && (gesture == MouseButtons.Middle || gesture == MouseButtons.Right); }
-        }
-
         private void EndGesture()
         {
-            if (IsNavigating && Mode == TrackMode.Photo) InvalidateLayer();
             gesture = MouseButtons.None;
             Capture = false;
             Cursor = Cursors.Cross;

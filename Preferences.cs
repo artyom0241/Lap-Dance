@@ -5,7 +5,7 @@ using System.Text;
 
 namespace LapDance
 {
-    internal enum TrackMode { Diagram, Photo, Off }
+    internal enum TrackMode { Diagram = 0, Off = 2 }
 
     internal static class Ui
     {

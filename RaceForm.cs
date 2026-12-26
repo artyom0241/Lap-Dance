@@ -15,12 +15,12 @@ namespace LapDance
         private readonly RaceHud hudA, hudB;
         private readonly Timer timer = new Timer { Interval = 16 };
         private readonly TrackBar timeline;
-        private readonly Label timing, attribution;
-        private readonly Button play, rate, mapStyle;
+        private readonly Label timing;
+        private readonly Button play, rate;
         private int speed = 1, previousTenth = -1;
         private bool scrubbing, resume;
 
-        internal RaceForm(Comparison data, TrackMode mode, Icon icon)
+        internal RaceForm(Comparison data, Icon icon)
         {
             session = new Session(this);
             replay = new RaceReplay(data);
@@ -46,7 +46,7 @@ namespace LapDance
 
             TableLayoutPanel header = Grid(2, 1, Theme.Surface);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 318));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
             Label title = LabelFor(Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay"), 15);
             title.Padding = new Padding(11, 0, 0, 0);
             header.Controls.Add(title, 0, 0);
@@ -58,10 +58,6 @@ namespace LapDance
             Button fit = MainForm.ActionButton(Ui.T("Вся карта", "Fit map"), 80);
             fit.Click += delegate { map.FitLap(); };
             mapActions.Controls.Add(fit);
-            mapStyle = MainForm.ActionButton("", 82);
-            mapStyle.Click += delegate { SetMap(map.Mode == TrackMode.Photo ? TrackMode.Diagram : TrackMode.Photo); };
-            mapStyle.Visible = data.DetailedMap != null;
-            mapActions.Controls.Add(mapStyle);
             root.Controls.Add(header, 0, 0);
 
             TableLayoutPanel workspace = Grid(2, 1, Theme.Background);
@@ -72,14 +68,13 @@ namespace LapDance
             mapCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             mapCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             map = new MapView(session, replay) { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            attribution = LabelFor("", 8);
+            Label attribution = LabelFor(Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот", "Wheel to zoom · Middle mouse to pan · Right mouse to rotate"), 8);
             attribution.ForeColor = Theme.Muted;
             attribution.Padding = new Padding(9, 0, 0, 0);
             mapCard.Controls.Add(map, 0, 0);
             mapCard.Controls.Add(attribution, 0, 1);
             workspace.Controls.Add(mapCard, 0, 0);
             session.Replace(data);
-            SetMap(mode == TrackMode.Photo && data.DetailedMap != null ? TrackMode.Photo : TrackMode.Diagram);
 
             TableLayoutPanel inputs = Grid(1, 2, Theme.Background);
             inputs.Margin = new Padding(8, 0, 0, 0);
@@ -133,16 +128,6 @@ namespace LapDance
             root.Controls.Add(transport, 0, 2);
             timer.Tick += delegate { replay.Advance(); DrawFrame(false); };
             DrawFrame(true);
-        }
-
-        private void SetMap(TrackMode mode)
-        {
-            map.SetMode(mode);
-            map.FitLap();
-            bool aerial = mode == TrackMode.Photo;
-            mapStyle.Text = aerial ? Ui.T("Схема", "Diagram") : Ui.T("Аэрофото", "Aerial");
-            attribution.Text = aerial ? "PNOA 2023 · SCNE · CC BY 4.0" :
-                Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот", "Wheel to zoom · Middle mouse to pan · Right mouse to rotate");
         }
 
         private void TogglePlay()

@@ -7,7 +7,7 @@ import static io.github.artyom0241.lapdance.LapData.*;
 
 final class Workspace {
     static final int DATA=1, RANGE=2, CURSOR=4, PREVIEW=8, MODE=16;
-    static final int DIAGRAM=0, PHOTO=1, HIDDEN=2;
+    static final int DIAGRAM=0, HIDDEN=2;
     interface Listener { void changed(int flags); }
     final List<Listener> listeners = new ArrayList<>();
     Comparison data;
@@ -34,10 +34,6 @@ final class Workspace {
         mode = choice;
         pendingFocus = true;
         changed(MODE);
-    }
-
-    int activeMode() {
-        return mode == PHOTO && (data == null || data.maps.photo == null) ? DIAGRAM : mode;
     }
 
     boolean focusMap() { return pendingFocus; }

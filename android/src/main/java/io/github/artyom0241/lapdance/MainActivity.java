@@ -1,16 +1,15 @@
 package io.github.artyom0241.lapdance;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -51,11 +50,12 @@ public final class MainActivity extends Activity {
     private final Lap[] laps=new Lap[2];
     private final TextView[] readings=new TextView[6], metricNames=new TextView[6];
     private SharedPreferences settings;
-    private boolean english,light,selectionMode,busy,loadingPhoto;
+    private boolean english,light,selectionMode,busy;
+    private boolean updateStarted,resumed;
+    private ReleaseCheck pendingUpdate;
     private Colors colors;
     private Numbers numbers;
     private TrackData.Navarra navarra;
-    private Bitmap image;
     private LinearLayout mapCard;
     private MapPlot map;
     private ChartPlot charts,overview;
@@ -69,11 +69,9 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         settings=getSharedPreferences("lap-dance",MODE_PRIVATE);
         english=settings.getBoolean("english",false); light=settings.getBoolean("light",false);
-        state.mode=settings.getInt("map",Workspace.DIAGRAM);
-        try (InputStream axis=getAssets().open("navarra-speedlong.axis");
-             InputStream surface=getAssets().open("navarra-speedlong.surface");
-             InputStream diagram=getAssets().open("navarra-speedlong.diagram")) {
-            navarra=new TrackData.Navarra(axis,surface,diagram);
+        state.mode=settings.getInt("map",Workspace.DIAGRAM)==Workspace.HIDDEN ? Workspace.HIDDEN : Workspace.DIAGRAM;
+        try (InputStream diagram=getAssets().open("navarra-speedlong.diagram")) {
+            navarra=new TrackData.Navarra(diagram);
         } catch (IOException error) { android.util.Log.e("LapDance","Bundled map could not be loaded",error); }
         build();
     }
@@ -81,6 +79,48 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         build();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed=true;
+        if (!updateStarted) {
+            updateStarted=true;
+            try {
+                String installed=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+                new Thread(() -> {
+                    ReleaseCheck update=ReleaseCheck.find(installed);
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
+                        pendingUpdate=update;
+                        offerUpdate();
+                    });
+                },"Lap Dance update check").start();
+            } catch (PackageManager.NameNotFoundException ignored) { }
+        }
+        offerUpdate();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) offerUpdate();
+    }
+
+    private void offerUpdate() {
+        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || replay!=null || isFinishing()) return;
+        ReleaseCheck update=pendingUpdate;
+        pendingUpdate=null;
+        dialog().setTitle(t("Доступно обновление","Update available"))
+                .setMessage(t("Вышла Lap Dance ","Lap Dance ")+update.version+
+                    t(". Скачать новую версию с GitHub?"," is available. Download it from GitHub?"))
+                .setPositiveButton(t("Скачать","Download"),(window,which) -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(update.url))); }
+                    catch (ActivityNotFoundException unavailable) {
+                        Toast.makeText(this,t("Не удалось открыть браузер.","Couldn't open the browser."),Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton(t("Позже","Later"),null)
+                .show();
     }
 
     private String t(String ru,String en) { return english ? en : ru; }
@@ -183,9 +223,8 @@ public final class MainActivity extends Activity {
 
         if (replay!=null) {
             boolean landscape=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
-            raceScreen=new RaceScreen(this,colors,english,wide||landscape,replay,state.data,state.activeMode(),image,raceScreen,this::closeRace,this::loadPhoto);
+            raceScreen=new RaceScreen(this,colors,english,wide||landscape,replay,state.data,raceScreen,this::closeRace);
             root.addView(raceScreen,new LinearLayout.LayoutParams(-1,-1));
-            if (raceScreen.wantsPhoto()) loadPhoto();
             return;
         }
 
@@ -215,7 +254,7 @@ public final class MainActivity extends Activity {
         if (state.data!=null) add(main,sectors(),5);
 
         map=new MapPlot(this,state,colors,english);
-        map.restore(former); map.photo(image); map.selection(selectionMode);
+        map.restore(former); map.selection(selectionMode);
         state.listeners.add(map);
         mapCard=card();
         LinearLayout mapHead=row();
@@ -331,6 +370,7 @@ public final class MainActivity extends Activity {
         if (replay==null) return;
         replay.pause(); replay=null; raceScreen=null;
         build();
+        offerUpdate();
     }
 
     private View sectors() {
@@ -414,53 +454,25 @@ public final class MainActivity extends Activity {
     }
 
     private void mapMenu() {
-        boolean photo=state.data!=null && state.data.maps.photo!=null;
-        String[] labels=photo ? new String[]{t("Схема","Diagram"),t("Аэрофото Navarra","Navarra aerial photo"),t("Выключить карту","Hide map")} :
-            new String[]{t("Схема","Diagram"),t("Выключить карту","Hide map")};
-        int active=state.activeMode(), choice=photo ? active : active==Workspace.HIDDEN ? 1 : 0;
+        String[] labels={t("Схема","Diagram"),t("Выключить карту","Hide map")};
+        int choice=state.mode==Workspace.HIDDEN ? 1 : 0;
         dialog().setTitle(t("Режим карты","Map mode")).setSingleChoiceItems(labels,choice,(d,i) -> {
             d.dismiss();
-            int mode=photo ? i : i==1 ? Workspace.HIDDEN : Workspace.DIAGRAM;
+            int mode=i==1 ? Workspace.HIDDEN : Workspace.DIAGRAM;
             settings.edit().putInt("map",mode).apply(); state.mode(mode); updateMapMode();
         }).show();
     }
 
     private void updateMapMode() {
-        int mode=state.activeMode();
+        int mode=state.mode;
         mapCard.setVisibility(mode==Workspace.HIDDEN ? View.GONE : View.VISIBLE);
         mapChoice.setText(mode==Workspace.HIDDEN ? t("Карта выкл. ▾","Map off ▾") :
-            mode==Workspace.PHOTO ? t("Аэрофото ▾","Aerial ▾") : t("Схема ▾","Diagram ▾"));
+            t("Схема ▾","Diagram ▾"));
         String hint=selectionMode ? t("Проведи от начала до конца участка","Drag from the start to the end of a section") :
             t("Палец — сдвиг. Два пальца — масштаб и поворот.","Drag to pan. Pinch or twist with two fingers.");
-        if (mode==Workspace.PHOTO) hint += "\nPNOA 2023 · SCNE · CC BY 4.0";
-        else if (state.data!=null && state.data.maps.photo!=null) hint += t(" · Повороты 1–15"," · Turns 1–15");
+        if (state.data!=null && state.data.maps.diagram.labels!=null) hint += t(" · Повороты 1–15"," · Turns 1–15");
         else if (state.data!=null && state.data.maps.closureError/state.data.length>.05) hint += t("\nФорма трассы приблизительная.","\nTrack shape is approximate.");
         mapNote.setText(hint);
-        if (mode==Workspace.PHOTO) loadPhoto();
-    }
-
-    private void loadPhoto() {
-        if (loadingPhoto || image!=null) return;
-        loadingPhoto=true;
-        worker.execute(() -> {
-            Bitmap bitmap=null;
-            try (InputStream source=getAssets().open("navarra-speedlong.jpg")) {
-                BitmapFactory.Options options=new BitmapFactory.Options();
-                ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
-                options.inSampleSize=manager!=null && manager.getMemoryClass()<160 ? 2 : 1;
-                bitmap=BitmapFactory.decodeStream(source,null,options);
-            } catch (IOException error) { android.util.Log.e("LapDance","Bundled aerial map could not be decoded",error); }
-            Bitmap ready=bitmap;
-            runOnUiThread(() -> {
-                if (isDestroyed()) return;
-                loadingPhoto=false; image=ready;
-                if (ready!=null) {
-                    if (raceScreen!=null) raceScreen.photo(ready);
-                    else map.photo(ready);
-                }
-                else Toast.makeText(this,t("Аэрофото не загрузилось","Aerial photo could not be loaded"),Toast.LENGTH_LONG).show();
-            });
-        });
     }
 
     private void ibtMenu() {
@@ -596,7 +608,7 @@ public final class MainActivity extends Activity {
             }
         });
     }
-    private void done() { busy=false; progress.setVisibility(View.GONE); }
+    private void done() { busy=false; progress.setVisibility(View.GONE); getWindow().getDecorView().post(this::offerUpdate); }
 
     @Override public boolean onKeyDown(int code,KeyEvent event) {
         if (raceScreen!=null) {
@@ -626,6 +638,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed=false;
         if (raceScreen!=null) raceScreen.pause();
         super.onPause();
     }
