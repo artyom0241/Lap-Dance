@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Sim racing telemetry and replay analysis")]
-[assembly: System.Reflection.AssemblyVersion("1.10.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.11.0.0")]
 
 namespace LapDance
 {
@@ -19,6 +19,7 @@ namespace LapDance
 
         private readonly Preferences preferences;
         private readonly ElevationProfiles profiles;
+        private readonly LiveSession liveSession = new LiveSession();
         private readonly Session session;
         private readonly MapView map;
         private readonly ChartView chart, comparisonCharts;
@@ -32,8 +33,9 @@ namespace LapDance
         private Panel stage;
         private FaqPage faqPage;
         private RacePanel racePanel;
-        private CapsuleButton comparisonTab, faqTab;
-        private bool raceOpen, faqOpen, manualUpdate, readingElevation;
+        private LivePanel livePage;
+        private CapsuleButton comparisonTab, faqTab, liveTab;
+        private bool raceOpen, faqOpen, liveOpen, manualUpdate, readingElevation;
         private Label trackTitle, positionTitle, windowSummary, mapNote;
         private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles, race;
         private FlowLayoutPanel sectors;
@@ -111,7 +113,7 @@ namespace LapDance
 
         private void OfferUpdate()
         {
-            if (pendingUpdate == null || IsDisposed || raceOpen || !ContainsFocus) return;
+            if (pendingUpdate == null || IsDisposed || raceOpen || liveOpen || !ContainsFocus) return;
             ReleaseCheck update = pendingUpdate;
             pendingUpdate = null;
             string title = Ui.T("Доступно обновление", "Update available");
@@ -133,6 +135,7 @@ namespace LapDance
             SuspendLayout();
             RacePanel previous = racePanel;
             bool reopenFaq = faqOpen;
+            bool reopenLive = liveOpen;
             if (root != null)
             {
                 if (previous != null) { previous.Pause(); stage.Controls.Remove(previous); }
@@ -142,6 +145,7 @@ namespace LapDance
                 root.Dispose();
             }
             faqPage = null;
+            livePage = null;
             tips.RemoveAll();
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
@@ -158,7 +162,8 @@ namespace LapDance
                 stage.Controls.Add(racePanel);
                 previous.Dispose();
             }
-            if (reopenFaq) ShowFaq();
+            if (reopenLive) ShowLive();
+            else if (reopenFaq) ShowFaq();
             else ShowTab(raceOpen);
             WireDrop(this);
             ResumeLayout(true);
@@ -183,6 +188,10 @@ namespace LapDance
             race = ActionButton(Ui.T("Гонка", "Race"), 102, glyph: Glyph.Race);
             race.Click += delegate { ShowTab(true); };
             tabs.Controls.Add(comparisonTab); tabs.Controls.Add(race);
+            liveTab = ActionButton(Ui.T("Эфир", "Live"), 90);
+            liveTab.AccessibleName = Ui.T("Прямой эфир телеметрии", "Live telemetry");
+            liveTab.Click += delegate { ShowLive(); };
+            tabs.Controls.Add(liveTab);
             faqTab = ActionButton("FAQ", 77);
             faqTab.AccessibleName = Ui.T("Справка и ответы на вопросы", "Help and frequently asked questions");
             faqTab.Click += delegate { ShowFaq(); };
@@ -219,6 +228,7 @@ namespace LapDance
         private void ShowTab(bool replay)
         {
             if (replay && (session.Data == null || readingTelemetry)) return;
+            CloseLive();
             faqOpen = false;
             if (faqPage != null) faqPage.Visible = false;
             raceOpen = replay;
@@ -247,6 +257,7 @@ namespace LapDance
 
         private void ShowFaq()
         {
+            CloseLive();
             faqOpen = true;
             raceOpen = false;
             if (racePanel != null) { racePanel.Pause(); racePanel.Visible = false; }
@@ -261,6 +272,35 @@ namespace LapDance
             comparisonTab.Primary = false; comparisonTab.Invalidate();
             ((CapsuleButton)race).Primary = false; race.Invalidate();
             faqTab.Primary = true; faqTab.Invalidate();
+        }
+
+        private void ShowLive()
+        {
+            liveOpen = true;
+            raceOpen = faqOpen = false;
+            if (racePanel != null) { racePanel.Pause(); racePanel.Visible = false; }
+            if (faqPage != null) faqPage.Visible = false;
+            if (livePage == null)
+            {
+                livePage = new LivePanel(liveSession, NewMenu);
+                stage.Controls.Add(livePage);
+            }
+            comparisonPage.Visible = false;
+            livePage.Visible = true;
+            livePage.BringToFront();
+            liveSession.Show(true);
+            comparisonTab.Primary = false; comparisonTab.Invalidate();
+            ((CapsuleButton)race).Primary = false; race.Invalidate();
+            faqTab.Primary = false; faqTab.Invalidate();
+            liveTab.Primary = true; liveTab.Invalidate();
+        }
+
+        private void CloseLive()
+        {
+            liveOpen = false;
+            if (livePage != null) livePage.Visible = false;
+            liveSession.Show(false);
+            liveTab.Primary = false; liveTab.Invalidate();
         }
 
         private Control BuildHeader()
@@ -532,7 +572,7 @@ namespace LapDance
             return result;
         }
 
-        private static ToolStripMenuItem MenuItem(string label, bool selected, bool enabled, Action action)
+        internal static ToolStripMenuItem MenuItem(string label, bool selected, bool enabled, Action action)
         {
             ToolStripMenuItem item = new ToolStripMenuItem(label) { Checked = selected, Enabled = enabled, ForeColor = Theme.Text };
             item.Click += delegate { action(); };
@@ -745,7 +785,7 @@ namespace LapDance
         {
             if (a == null) { a = b; b = null; }
             Comparison comparison = a == null ? null : new Comparison(a, b);
-            if (faqOpen) ShowTab(false);
+            if (faqOpen || liveOpen) ShowTab(false);
             if (racePanel != null)
             {
                 ShowTab(false);
@@ -935,7 +975,7 @@ namespace LapDance
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {
             if (key == (Keys.Control | Keys.O)) { SelectLaps(); return true; }
-            if (raceOpen || faqOpen)
+            if (raceOpen || faqOpen || liveOpen)
             {
                 if (key == Keys.Escape) { ShowTab(false); return true; }
                 return base.ProcessCmdKey(ref message, key);
@@ -976,7 +1016,7 @@ namespace LapDance
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { tips.Dispose(); session.Dispose(); }
+            if (disposing) { liveSession.Dispose(); tips.Dispose(); session.Dispose(); }
             base.Dispose(disposing);
         }
 

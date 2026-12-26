@@ -39,6 +39,16 @@ Record RSF telemetry during the run to add inputs later. Under **NGP log**, atta
 
 The app processes recordings locally. Settings include light and dark palettes and automatic update checks.
 
+## Live telemetry
+
+On Windows, open **Live**, choose a simulator and start driving. The dashboard shows available speed, gear, engine RPM, steering and pedal history. No replay file is needed.
+
+- **iRacing** and the **original Assetto Corsa** connect through each game's shared-memory interface.
+- In **Live for Speed**, configure OutGauge for `127.0.0.1:30000`, with Mode 1 and Delay 4, and use the cockpit view. [OutGauge setup](https://en.lfsmanual.net/wiki/OutGauge)
+- In **RallySimFans**, enable UDP telemetry, send it to `127.0.0.1:6776` and set the game's speed units to km/h. The Windows Live tab can match a different UDP port in either game. [RSF telemetry setup](https://docs.simucube.com/TunerSoftware/games/RBR.html)
+
+To use an Android phone or tablet as a dashboard, put both devices on the same local network. In Windows **Live**, choose **Connect a device**. In Android **Live**, enter the PC address and six-digit code shown on Windows. The PC continues sharing when you switch tabs.
+
 ## Build from source
 
 - **Windows** · Run `./build.ps1` in PowerShell with .NET Framework 4.5 or later installed. The script builds the EXE and its update checksum.

@@ -1,6 +1,8 @@
 # Lap Dance for Android
 
-Compare racing telemetry, zoom into driving lines, and follow one or two cars in a replay. [Android releases](https://github.com/artyom0241/Lap-Dance/releases?q=android-v)
+Compare racing telemetry, zoom into driving lines, follow cars in a replay, or use your phone or tablet as a live telemetry dashboard. [Android releases](https://github.com/artyom0241/Lap-Dance/releases?q=android-v)
+
+For live telemetry, open **Live** in Lap Dance on Windows and select **Connect a device**. Open **Live** on Android and enter the PC address and pairing code. Both devices must be on the same local network.
 
 ## Controls
 

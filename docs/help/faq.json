@@ -81,6 +81,23 @@
     ]
   },
   {
+    "title": ["Прямой эфир", "Live telemetry"],
+    "cards": [
+      {
+        "title": ["Запуск на компьютере", "Start on the PC"],
+        "body": ["Откройте вкладку «Эфир» на Windows, выберите симулятор и начните заезд. iRacing и первая Assetto Corsa подключаются автоматически. Панель показывает скорость, обороты, передачу и график педалей за последние восемь секунд. Руль отображается, если симулятор передаёт его положение.", "Open Live on Windows, select the simulator and start driving. iRacing and the original Assetto Corsa connect automatically. The dashboard shows speed, RPM, gear and eight seconds of pedal history. Steering is shown when the simulator provides it."]
+      },
+      {
+        "title": ["Настройка Live for Speed и RSF", "Set up Live for Speed and RSF"],
+        "body": ["Для LFS установите в cfg.txt параметры OutGauge Mode 1, OutGauge Delay 4, OutGauge IP 127.0.0.1 и OutGauge Port 30000. Используйте вид из кокпита. В RSF Launcher включите UDP Telemetry, укажите 127.0.0.1 и порт 6776. В игре выберите км/ч. Если меняете порт, укажите тот же номер во вкладке «Эфир» на ПК.", "For LFS, set OutGauge Mode 1, OutGauge Delay 4, OutGauge IP 127.0.0.1 and OutGauge Port 30000 in cfg.txt. Use the cockpit view. In RSF Launcher, enable UDP Telemetry and set the address to 127.0.0.1 and port to 6776. Set the game to km/h. If you use another port, set the same value in Live on the PC."]
+      },
+      {
+        "title": ["Телефон или планшет", "Phone or tablet"],
+        "body": ["Подключите ПК и Android-устройство к одной локальной сети. На ПК во вкладке «Эфир» нажмите «Подключить телефон». Откройте «Эфир» на Android, введите показанные адрес и шестизначный код и нажмите «Подключиться». Свернуть вкладку на ПК можно во время передачи. Для завершения передачи нажмите кнопку остановки на ПК.", "Connect the PC and Android device to the same local network. On the PC, open Live and select Connect a device. In Live on Android, enter the displayed address and six-digit code, then select Connect. You can switch tabs on the PC while sharing. Use the stop button on the PC to end sharing."]
+      }
+    ]
+  },
+  {
     "title": ["Настройки", "Settings"],
     "cards": [
       {

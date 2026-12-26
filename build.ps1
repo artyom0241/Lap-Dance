@@ -7,7 +7,7 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 }
 
 $target = [IO.Path]::GetFullPath($OutputPath)
-$sources = @('LapData.cs', 'CircuitReplay.cs', 'RbrReplay.cs', 'NgpTelemetry.cs', 'IbtLap.cs', 'IbtFile.cs', 'TrackElevation.cs', 'NavarraMap.cs', 'OfficialTrackMaps.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'RaceReplay.cs', 'ReplayView3D.cs', 'RaceForm.cs', 'ReleaseCheck.cs', 'WindowsUpdater.cs', 'SettingsForm.cs', 'FaqPage.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @('LapData.cs', 'CircuitReplay.cs', 'RbrReplay.cs', 'NgpTelemetry.cs', 'IbtLap.cs', 'IbtFile.cs', 'TrackElevation.cs', 'NavarraMap.cs', 'OfficialTrackMaps.cs', 'TrackDiagram.cs', 'Preferences.cs', 'Palette.cs', 'Chrome.cs', 'RasterSurface.cs', 'Views.cs', 'ChartView.cs', 'RaceReplay.cs', 'ReplayView3D.cs', 'RaceForm.cs', 'ReleaseCheck.cs', 'WindowsUpdater.cs', 'SettingsForm.cs', 'FaqPage.cs', 'LiveTelemetry.cs', 'LiveShare.cs', 'LivePanel.cs', 'MainForm.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
 $icon = Join-Path $PSScriptRoot 'lapdance.ico'
 $axis = Join-Path $PSScriptRoot 'maps\navarra-speedlong.axis'

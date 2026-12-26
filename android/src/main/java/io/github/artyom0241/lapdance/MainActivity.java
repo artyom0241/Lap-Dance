@@ -64,7 +64,8 @@ public final class MainActivity extends Activity {
     private final Lap[] laps=new Lap[2];
     private final TextView[] readings=new TextView[6], metricNames=new TextView[6];
     private SharedPreferences settings;
-    private boolean english,light,selectionMode,busy,raceOpen,faqOpen;
+    private boolean english,light,selectionMode,busy,raceOpen,faqOpen,liveOpen;
+    private final LiveConnection liveConnection=new LiveConnection();
     private boolean updateStarted,resumed;
     private boolean updateChecking,updateChecked,updateFailed,manualUpdate;
     private String installed;
@@ -163,7 +164,7 @@ public final class MainActivity extends Activity {
     }
 
     private void offerUpdate() {
-        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || installing || raceOpen || settingsWindow!=null || isFinishing()) return;
+        if (pendingUpdate==null || !resumed || !hasWindowFocus() || busy || installing || raceOpen || liveOpen || settingsWindow!=null || isFinishing()) return;
         ReleaseCheck update=pendingUpdate;
         pendingUpdate=null;
         dialog().setTitle(t("Доступно обновление","Update available"))
@@ -328,15 +329,18 @@ public final class MainActivity extends Activity {
         } else getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
 
         boolean compact=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+        boolean tabsInHeader=compact && getResources().getConfiguration().screenWidthDp>=800;
         LinearLayout tabs=row();
         boolean paired=hasReference();
-        TextView compareTab=button(paired ? t("Сравнение","Comparison") : t("Обзор","Overview"),!raceOpen&&!faqOpen,this::closeRace);
+        TextView compareTab=button(paired ? t("Сравнение","Comparison") : t("Обзор","Overview"),!raceOpen&&!faqOpen&&!liveOpen,this::closeRace);
         Glyph.COMPARE.attach(compareTab); inline(tabs,compareTab,0);
         TextView raceTab=button(t("Гонка","Race"),raceOpen,this::openRace);
         Glyph.RACE.attach(raceTab);
         raceTab.setEnabled(state.data!=null);
         raceTab.setAlpha(state.data!=null ? 1 : .55f);
         inline(tabs,raceTab,6);
+        TextView liveTab=button(t("Эфир","Live"),liveOpen,this::openLive);
+        inline(tabs,liveTab,6);
         TextView faqTab=button("FAQ",faqOpen,this::openFaq);
         faqTab.setContentDescription(t("Справка и ответы на вопросы","Help and frequently asked questions"));
         inline(tabs,faqTab,6);
@@ -344,7 +348,7 @@ public final class MainActivity extends Activity {
         header.setPadding(dp(12),dp(6),dp(6),dp(6)); header.setBackground(shape(colors.surface,17,colors.border));
         if (!compact || getResources().getConfiguration().screenWidthDp>=640)
             header.addView(text("Lap Dance",22,colors.ink,true));
-        if (compact) inline(header,tabs,8);
+        if (tabsInHeader) inline(header,tabs,8);
         space(header);
         progress=new ProgressBar(this);
         progress.setIndeterminateTintList(ColorStateList.valueOf(colors.accent));
@@ -356,7 +360,19 @@ public final class MainActivity extends Activity {
         gear.setMinWidth(dp(44)); gear.setContentDescription(t("Настройки","Settings")); Glyph.SETTINGS.attach(gear);
         inline(header,gear,5); add(root,header,0);
 
-        if (!compact) add(root,tabs,5);
+        if (!tabsInHeader) {
+            HorizontalScrollView tabStrip=new HorizontalScrollView(this);
+            tabStrip.setHorizontalScrollBarEnabled(false);
+            tabStrip.addView(tabs);
+            add(root,tabStrip,5);
+        }
+
+        if (liveOpen) {
+            LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(-1,0,1);
+            content.topMargin=dp(5);
+            root.addView(new LiveScreen(this,colors,english,settings,liveConnection),content);
+            return;
+        }
 
         if (faqOpen) {
             LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(-1,0,1);
@@ -505,16 +521,16 @@ public final class MainActivity extends Activity {
     private void openRace() {
         if (busy || state.data==null || raceOpen) return;
         if (replay==null) replay=new RaceReplay(state.data);
-        faqOpen=false;
+        faqOpen=liveOpen=false;
         raceOpen=true;
         build();
     }
 
     private void closeRace() {
-        if (!raceOpen && !faqOpen) return;
+        if (!raceOpen && !faqOpen && !liveOpen) return;
         if (raceOpen && raceScreen!=null) raceScreen.pause();
         raceOpen=false;
-        faqOpen=false;
+        faqOpen=liveOpen=false;
         build();
         offerUpdate();
     }
@@ -522,8 +538,16 @@ public final class MainActivity extends Activity {
     private void openFaq() {
         if (faqOpen) return;
         if (raceOpen && raceScreen!=null) raceScreen.pause();
-        raceOpen=false;
+        raceOpen=liveOpen=false;
         faqOpen=true;
+        build();
+    }
+
+    private void openLive() {
+        if (liveOpen) return;
+        if (raceOpen && raceScreen!=null) raceScreen.pause();
+        raceOpen=faqOpen=false;
+        liveOpen=true;
         build();
     }
 
@@ -831,7 +855,7 @@ public final class MainActivity extends Activity {
     }
     private void apply(Prepared ready) {
         if (raceScreen!=null) raceScreen.pause();
-        raceOpen=false; faqOpen=false; replay=null; raceScreen=null;
+        raceOpen=faqOpen=liveOpen=false; replay=null; raceScreen=null;
         laps[0]=ready.a; laps[1]=ready.b; state.load(ready.comparison); build();
     }
 
@@ -861,7 +885,7 @@ public final class MainActivity extends Activity {
     private void done() { busy=false; progress.setVisibility(View.GONE); getWindow().getDecorView().post(this::offerUpdate); }
 
     @Override public boolean onKeyDown(int code,KeyEvent event) {
-        if (raceOpen || faqOpen) {
+        if (raceOpen || faqOpen || liveOpen) {
             if (code==KeyEvent.KEYCODE_ESCAPE) { closeRace(); return true; }
             return super.onKeyDown(code,event);
         }
@@ -883,7 +907,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (raceOpen || faqOpen) closeRace();
+        if (raceOpen || faqOpen || liveOpen) closeRace();
         else super.onBackPressed();
     }
 
@@ -895,6 +919,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (settingsWindow!=null) { settingsWindow.setOnDismissListener(null); settingsWindow.dismiss(); settingsWindow=null; }
+        liveConnection.close();
         installer.unregisterSessionCallback(installCallback);
         worker.shutdownNow(); super.onDestroy();
     }
