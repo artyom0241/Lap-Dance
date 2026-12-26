@@ -2,7 +2,7 @@
 
 Windows-приложение для сравнения двух кругов iRacing. Открывает локальные `.blap` и `.olap` версии 3 с одной конфигурации трассы и с одинаковой разметкой секторов.
 
-[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.0)
+[Скачать EXE для Windows](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Скачать APK для Android](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.1)
 
 Приложение для Android находится в папке [android](android/README.md). Оно использует те же форматы кругов и материалы Navarra.
 
@@ -31,7 +31,7 @@ Windows-приложение для сравнения двух кругов iRa
 
 ## Внешний вид и карта
 
-В меню **Настройки** можно менять тему, палитру и язык. Тёмные палитры — янтарная, GitHub Dark, Nord, Dracula и Tokyo Night. Светлые — GitHub Light, Solarized Light, Nord Snow, Rosé Pine Dawn и Catppuccin Latte. Приложение запоминает последнюю палитру каждой темы, язык и режим карты в `%LOCALAPPDATA%\LapDance\preferences.ini`.
+В меню **Настройки** можно менять тему, палитру и язык. Тёмные палитры — 'hub, GitHub Dark, Nord, Dracula и Tokyo Night. Светлые — GitHub Light, Solarized Light, Nord Snow, Rosé Pine Dawn и Catppuccin Latte. Приложение запоминает последнюю палитру каждой темы, язык и режим карты в `%LOCALAPPDATA%\LapDance\preferences.ini`.
 
 - **Схема** показывает оцифрованный контур с номерами поворотов 1–15. Контур привязан к дистанции круга, чтобы совместить его с обеими траекториями и выделением на графиках.
 - **Без карты** оставляет две траектории и маркеры на чистом фоне.

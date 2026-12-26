@@ -10,7 +10,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Compare iRacing lap telemetry and driving lines")]
-[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.1.0")]
 
 namespace LapDance
 {

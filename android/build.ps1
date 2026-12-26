@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$BuildTools,
     [Parameter(Mandatory=$true)][string]$KeyStore,
     [string]$KeyAlias = 'lapdance',
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'build/LapDance-Android-1.2.0.apk')
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'build/LapDance-Android-1.2.1.apk')
 )
 
 $ErrorActionPreference = 'Stop'

@@ -5,7 +5,7 @@ namespace LapDance
     internal sealed class Palette
     {
         internal static readonly Palette[] Dark = {
-            new Palette("ember", "Amber", "Янтарная", 0x110e0e, 0x201919, 0x141111, 0x392d2b, 0xf7efeb, 0xbbaaa3, 0xffab41, 0x241509),
+            new Palette("ember", "'hub", "'hub", 0x000000, 0x161616, 0x000000, 0x313131, 0xffffff, 0xcccccc, 0xff9000, 0x000000),
             new Palette("github-dark", "GitHub Dark", "GitHub Dark", 0x0d1117, 0x161b22, 0x10151c, 0x30363d, 0xe9edf3, 0xa6b0bf, 0x58a6ff, 0x0d1722),
             new Palette("nord", "Nord", "Nord", 0x252a34, 0x2e3440, 0x292f3b, 0x414b5d, 0xeceff4, 0xbcc7d9, 0x88c0d0, 0x202733),
             new Palette("dracula", "Dracula", "Dracula", 0x1f2029, 0x282a36, 0x222430, 0x44475a, 0xf8f8f2, 0xbbbed0, 0xbd93f9, 0x221637),

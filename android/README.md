@@ -1,6 +1,6 @@
 # Lap Dance для Android
 
-[Скачать подписанный APK](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.0) для Android 8.0 и новее.
+[Скачать подписанный APK](https://github.com/artyom0241/Lap-Dance/releases/tag/android-v1.2.1) для Android 8.0 и новее.
 
 ## Анализ кругов
 
