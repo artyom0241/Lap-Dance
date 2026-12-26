@@ -4,11 +4,11 @@
     "cards": [
       {
         "title": ["Один круг или сравнение", "One lap or a comparison"],
-        "body": ["Нажми «Открыть» и выбери один файл для обзора. Добавь второй в слот B для сравнения. Для пары нужны заезды из одного симулятора на одной конфигурации трассы. Сравнивать можно разные машины, если записи совместимы.", "Choose Open and select one file for an overview. Add a second run in slot B to compare. Both runs must come from the same simulator and track layout. Compatible recordings can use different cars."]
+        "body": ["Нажмите «Открыть» и выберите один файл для обзора. Для сравнения добавьте второй файл в слот B. Для пары нужны заезды из одного симулятора на одной конфигурации трассы. Сравнивать можно разные машины, если записи совместимы.", "Choose Open and select one file for an overview. Add a second run in slot B to compare. Both runs must come from the same simulator and track layout. Compatible recordings can use different cars."]
       },
       {
         "title": ["Где находятся записи", "Where to find your recordings"],
-        "body": ["iRacing хранит призраки в Documents\\iRacing\\lapfiles, телеметрию в Documents\\iRacing\\telemetry. Для других симуляторов используй папку сохранённых повторов или встроенный экспорт. Исходные записи обрабатываются локально.", "iRacing keeps ghosts in Documents\\iRacing\\lapfiles and telemetry in Documents\\iRacing\\telemetry. For other simulators, use their replay folder or built-in export. Your recordings are processed locally."]
+        "body": ["iRacing хранит призраки в Documents\\iRacing\\lapfiles, телеметрию в Documents\\iRacing\\telemetry. В других симуляторах используйте папку сохранённых повторов или встроенный экспорт. Исходные записи обрабатываются локально.", "iRacing keeps ghosts in Documents\\iRacing\\lapfiles and telemetry in Documents\\iRacing\\telemetry. For other simulators, use their replay folder or built-in export. Your recordings are processed locally."]
       }
     ]
   },
@@ -25,11 +25,11 @@
       },
       {
         "title": [".ibt · Обороты, руль и рельеф", ".ibt · RPM, steering and elevation"],
-        "body": ["В меню «Данные IBT» прикрепи .ibt к соответствующему .blap для оборотов и угла руля. На Windows для рельефа подойдёт любой чистый полный круг той же конфигурации. Открой «Карта-схема → Импорт рельефа из .ibt» или кнопку «Рельеф» во вкладке «Гонка». Профиль сохранится локально для следующих повторов.", "Use IBT data to attach a matching .ibt to a .blap for RPM and steering angle. On Windows, any clean complete lap of the same layout can supply elevation. Use Track diagram → Import elevation from .ibt or the Elevation button in Race. The profile is saved locally for future replays."]
+        "body": ["В меню «Данные IBT» прикрепите .ibt к соответствующему .blap, чтобы посмотреть обороты двигателя и угол руля. На Windows для рельефа подойдёт любой чистый полный круг той же конфигурации. Выберите «Карта-схема → Импорт рельефа из .ibt» или нажмите «Рельеф» на вкладке «Гонка». Профиль сохранится локально для следующих повторов.", "Use IBT data to attach a matching .ibt to a .blap for RPM and steering angle. On Windows, any clean complete lap of the same layout can supply elevation. Use Track diagram → Import elevation from .ibt or the Elevation button in Race. The profile is saved locally for future replays."]
       },
       {
         "title": ["Как записать .ibt", "How to record an .ibt"],
-        "body": ["В iRacing включи запись телеметрии через Alt+L и проедь полный круг от старта до финиша. По завершении заезда файл появится в папке telemetry.", "In iRacing, use Alt+L to start telemetry logging and drive a complete lap from start to finish. The resulting file is saved in the telemetry folder."]
+        "body": ["Чтобы записать полный круг, включите запись телеметрии в iRacing сочетанием Alt+L перед пересечением линии старта. По завершении заезда файл появится в папке telemetry.", "In iRacing, use Alt+L to start telemetry logging and drive a complete lap from start to finish. The resulting file is saved in the telemetry folder."]
       }
     ]
   },
@@ -38,15 +38,15 @@
     "cards": [
       {
         "title": [".rpl · Richard Burns Rally / RSF", ".rpl · Richard Burns Rally / RSF"],
-        "body": ["Открой повтор RSF версии 8, чтобы увидеть траекторию и запустить повтор с оценкой времени. Для записанных инпутов и дополнительных графиков прикрепи лог NGP через меню «Лог NGP». Поддерживаются текстовые .tsv, .txt и .csv с совместимыми каналами.", "Open an RSF version 8 replay to view the driving line and replay with estimated timing. Attach an NGP log for recorded inputs and additional charts. Compatible text logs may use .tsv, .txt or .csv."]
+        "body": ["Откройте повтор RSF версии 8, чтобы увидеть траекторию и запустить повтор с оценкой времени. Для записанных инпутов и дополнительных графиков прикрепите файл через меню «Лог NGP». Поддерживаются текстовые .tsv, .txt и .csv с совместимыми каналами.", "Open an RSF version 8 replay to view the driving line and replay with estimated timing. Attach an NGP log for recorded inputs and additional charts. Compatible text logs may use .tsv, .txt or .csv."]
       },
       {
         "title": [".acreplay · Assetto Corsa", ".acreplay · Assetto Corsa"],
-        "body": ["Для первой Assetto Corsa подойдёт классический повтор версии 16. Приложение открывает лучший полный круг первой машины, если он есть, либо её записанный заезд. Можно смотреть траекторию, скорость, педали, передачи, руль и обороты. При использовании CSP сохраняй повтор в классическом формате.", "For the original Assetto Corsa, use a classic version 16 replay. The app opens the first car's fastest complete lap when available, or its recorded run. You can inspect the line, speed, pedals, gear, steering and RPM. With CSP, save the replay in the classic format."]
+        "body": ["Для первой Assetto Corsa подойдёт классический повтор версии 16. Приложение открывает лучший полный круг первой машины, если он есть, либо её записанный заезд. Можно смотреть траекторию, скорость, педали, передачи, руль и обороты. При использовании CSP сохраняйте повтор в классическом формате.", "For the original Assetto Corsa, use a classic version 16 replay. The app opens the first car's fastest complete lap when available, or its recorded run. You can inspect the line, speed, pedals, gear, steering and RPM. With CSP, save the replay in the classic format."]
       },
       {
         "title": [".raf · Live for Speed", ".raf · Live for Speed"],
-        "body": ["Во время воспроизведения предыдущего круга в одиночном повторе нажми Esc → Output lap data. Открой .raf из data/raf. Экспорт содержит траекторию, скорость, газ, тормоз, ручник, передачи, руль и обороты. Файлы .spr и .mpr нужно сначала экспортировать в игре.", "While the preceding lap plays in a single-player replay, select Esc → Output lap data. Open the .raf from data/raf. The export contains line, speed, throttle, brake, handbrake, gear, steering and RPM. Export .spr or .mpr replays in the game first."]
+        "body": ["Во время воспроизведения предыдущего круга в одиночном повторе нажмите Esc и выберите Output lap data. Откройте .raf из папки data/raf. Экспорт содержит траекторию, скорость, газ, тормоз, ручник, передачи, руль и обороты. Если у вас файл .spr или .mpr, сначала экспортируйте круг в игре.", "While the preceding lap plays in a single-player replay, select Esc → Output lap data. Open the .raf from data/raf. The export contains line, speed, throttle, brake, handbrake, gear, steering and RPM. Export .spr or .mpr replays in the game first."]
       }
     ]
   },
@@ -55,11 +55,11 @@
     "cards": [
       {
         "title": ["Точка и участок", "Points and sections"],
-        "body": ["Карта и графики связаны по дистанции. Наведение показывает значения и положение машин. Выдели участок на карте или графике, чтобы приблизиться и посмотреть расхождение. Дельта A − B положительна, когда A медленнее B.", "The map and charts are linked by distance. Hover to see values and car positions. Select a section on the map or a chart to zoom in and inspect the difference. A − B is positive when A is slower than B."]
+        "body": ["Карта и графики связаны по дистанции. Наведите курсор, чтобы увидеть значения и положение машин. Выделите участок на карте или графике, чтобы приблизить его и посмотреть расхождение. Дельта A − B положительна, когда A медленнее B.", "The map and charts are linked by distance. Hover to see values and car positions. Select a section on the map or a chart to zoom in and inspect the difference. A − B is positive when A is slower than B."]
       },
       {
         "title": ["Управление картой", "Map controls"],
-        "body": ["На Windows перетаскивай левой кнопкой для выделения, средней для сдвига и правой для поворота. Колесо меняет масштаб, щелчок фиксирует точку, Esc снимает фиксацию. На Android используй жесты перемещения и щипка, а для выделения переключись в режим выбора.", "On Windows, left-drag to select, middle-drag to pan and right-drag to rotate. Scroll to zoom, click to pin, and press Esc to release. On Android, drag and pinch to navigate, or switch to selection mode to mark a section."]
+        "body": ["На Windows выделяйте участок левой кнопкой мыши, сдвигайте карту средней, а поворачивайте правой. Колёсико меняет масштаб, щелчок фиксирует точку, Esc снимает фиксацию. На Android перетаскивайте карту и меняйте масштаб щипком. Чтобы выделить участок, переключитесь в режим выбора.", "On Windows, left-drag to select, middle-drag to pan and right-drag to rotate. Scroll to zoom, click to pin, and press Esc to release. On Android, drag and pinch to navigate, or switch to selection mode to mark a section."]
       },
       {
         "title": ["Схема или только траектории", "Diagram or lines only"],
@@ -72,11 +72,11 @@
     "cards": [
       {
         "title": ["Вкладка «Гонка»", "Race tab"],
-        "body": ["Нажми «Старт» для повтора одного или двух кругов. Таймлайн позволяет перейти к нужному моменту и менять скорость воспроизведения. Слежение держит машины в кадре, а панели показывают инпуты из загруженных записей.", "Press Play to replay one or two laps. Scrub the timeline to revisit a moment and use the speed button to change playback rate. Follow keeps the cars in view and the panels show inputs from the loaded recordings."]
+        "body": ["Нажмите «Старт» для повтора одного или двух кругов. Перейдите к нужному моменту на таймлайне и при необходимости измените скорость воспроизведения отдельной кнопкой. Слежение держит машины в кадре, а панели показывают инпуты из загруженных записей.", "Press Play to replay one or two laps. Scrub the timeline to revisit a moment and use the speed button to change playback rate. Follow keeps the cars in view and the panels show inputs from the loaded recordings."]
       },
       {
         "title": ["3D и высота полотна", "3D and track elevation"],
-        "body": ["На Windows нажми «3D» во вкладке «Гонка» для поддерживаемой карты iRacing. Импортированный профиль поднимает и опускает полотно и обе машины по дистанции. Он передаёт продольный рельеф. Поперечный профиль, поребрики и окружение остаются условными.", "On Windows, select 3D in Race for a supported iRacing map. An imported elevation profile raises and lowers the road and both cars by distance. It represents the longitudinal grade. Banking, curbs and scenery are schematic."]
+        "body": ["Если открыта поддерживаемая карта iRacing, нажмите «3D» на вкладке «Гонка» в версии для Windows. Импортированный профиль поднимает и опускает полотно и обе машины по дистанции. Он передаёт продольный рельеф. Поперечный профиль, поребрики и окружение остаются условными.", "On Windows, select 3D in Race for a supported iRacing map. An imported elevation profile raises and lowers the road and both cars by distance. It represents the longitudinal grade. Banking, curbs and scenery are schematic."]
       }
     ]
   },
@@ -85,11 +85,11 @@
     "cards": [
       {
         "title": ["Язык, тема и палитра", "Language, theme and palette"],
-        "body": ["В «Настройках» выбери русский или английский, тёмную или светлую тему и палитру для неё. Эти параметры сохраняются между запусками.", "Open Settings to switch between Russian and English, choose a light or dark theme, and select its palette. Your choices are saved between launches."]
+        "body": ["В «Настройках» выберите русский или английский язык, тёмную или светлую тему и палитру для неё. Эти параметры сохраняются между запусками.", "Open Settings to switch between Russian and English, choose a light or dark theme, and select its palette. Your choices are saved between launches."]
       },
       {
         "title": ["Обновление приложения", "Updating the app"],
-        "body": ["Lap Dance проверяет релизы на GitHub. Для ручной проверки открой «Настройки → Проверить обновления». Когда доступна новая версия, нажми «Обновить». На Android система может попросить разрешить установку.", "Lap Dance checks GitHub releases. To check manually, open Settings and select Check for updates. When a version is available, select Update. Android may ask for permission to install."]
+        "body": ["Lap Dance проверяет релизы на GitHub. Для ручной проверки выберите «Настройки → Проверить обновления». Когда доступна новая версия, нажмите «Обновить». На Android система может попросить разрешить установку.", "Lap Dance checks GitHub releases. To check manually, open Settings and select Check for updates. When a version is available, select Update. Android may ask for permission to install."]
       }
     ]
   }
