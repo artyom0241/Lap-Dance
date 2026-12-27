@@ -8,6 +8,10 @@ Lap Dance compares racing lines and telemetry on Windows and Android. Open a sin
 
 ![Lap Dance on Windows comparing Driver 1 and Driver 2 at Navarra, with the full circuit map and telemetry focused on a braking section](docs/images/lap-dance-windows.png)
 
+<p align="center">
+  <a href="docs/images/lap-dance-android.png"><img src="docs/images/lap-dance-android.png" width="352" alt="Lap Dance on an Android phone showing a two-lap replay at Navarra with the track map, playback controls, and pedal traces for Driver 1 and Driver 2"></a>
+</p>
+
 ## Supported inputs
 
 | Simulator | Open in Lap Dance | Available data |
