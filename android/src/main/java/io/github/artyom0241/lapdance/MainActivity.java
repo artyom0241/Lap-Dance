@@ -623,7 +623,7 @@ public final class MainActivity extends Activity {
         } else {
             readings[1].setText(approx+numbers.lap(point.a.time));
             double gear=state.data.a.signal(point.a,Signal.GEAR,Double.NaN);
-            readings[2].setText(gear==0 ? "N" : numbers.value(gear,0));
+            readings[2].setText(numbers.gear(gear));
         }
         readings[3].setText(readSignal(point,Signal.SPEED,1,t(" км/ч"," km/h")));
         readings[4].setText(readSignal(point,Signal.GAS,100," %"));
@@ -883,6 +883,11 @@ public final class MainActivity extends Activity {
         });
     }
     private void done() { busy=false; progress.setVisibility(View.GONE); getWindow().getDecorView().post(this::offerUpdate); }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (raceOpen && raceScreen!=null && settingsWindow==null && raceScreen.handlePlaybackKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
 
     @Override public boolean onKeyDown(int code,KeyEvent event) {
         if (raceOpen || faqOpen || liveOpen) {

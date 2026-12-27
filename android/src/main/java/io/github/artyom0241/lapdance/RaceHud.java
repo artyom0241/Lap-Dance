@@ -56,7 +56,7 @@ final class RaceHud extends View {
         c.drawRoundRect(pad,10*dp,pad+16*dp,26*dp,5*dp,5*dp,pen);
         label(c,slot,pad+4*dp,22*dp,13*dp,10,colors.light ? 0xffffffff : 0xff0f1218,true);
         label(c,driver,pad+22*dp,22*dp,width-2*pad-22*dp,12,colors.ink,true);
-        String gear=car.gear==0 ? "N" : numbers.value(car.gear,0);
+        String gear=numbers.gear(car.gear);
         String speed="≈"+numbers.value(car.speed,0)+t(" км/ч"," km/h")+"  ·  "+gear;
         String rpm=Double.isFinite(car.rpm) ? numbers.value(car.rpm,0)+t(" об/мин"," rpm") :
             (car.finished() ? car.lap.rally() ? t("Конец записи","End of recording") : t("Финиш","Finished") : "");
@@ -88,10 +88,10 @@ final class RaceHud extends View {
         }
         c.drawLine(plot.left,plot.centerY(),plot.right,plot.centerY(),pen);
         c.drawLine(plot.left,plot.bottom,plot.right,plot.bottom,pen);
-        trace(c,car.gas,throttle);
-        trace(c,car.brake,colors.red);
-        if (car.hasWheel()) trace(c,car.wheel,colors.muted);
-        if (manual) trace(c,car.handbrake,handbrake);
+        trace(c,car.gas,throttle,2.5f);
+        trace(c,car.brake,colors.red,1.25f);
+        if (car.hasWheel()) trace(c,car.wheel,colors.muted,1.3f);
+        if (manual) trace(c,car.handbrake,handbrake,1.3f);
         label(c,t("−4 с","−4 s"),plot.left,height-7*dp,width/2,9,colors.muted,false);
         String now=t("Сейчас","Now");
         float size=pen.measureText(now);
@@ -109,22 +109,23 @@ final class RaceHud extends View {
         c.drawRect(x,Math.min(end,baseline),x+4*dp,Math.max(end,baseline),pen);
     }
 
-    private void trace(Canvas c,double[] values,int color) {
-        float width=(float)(plot.width()*car.historyWidth), x=plot.right, y=plot.bottom;
+    private void trace(Canvas c,double[] values,int color,float strokeWidth) {
+        double now=car.historyTime[car.count-1];
+        float x=plot.right, y=plot.bottom;
         line.reset();
         boolean connected=false;
         for (int i=0; i<car.count; i++) {
             if (Double.isNaN(values[i])) { connected=false; continue; }
-            x=car.count>1 ? plot.right-width+width*i/(car.count-1) : plot.right;
+            x=plot.right-(float)((now-car.historyTime[i])*plot.width()/RaceReplay.HISTORY_SECONDS);
             y=plot.bottom-(float)values[i]*plot.height();
             if (!connected) line.moveTo(x,y);
             else line.lineTo(x,y);
             connected=true;
         }
-        pen.setColor(color); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(1.3f*dp);
+        pen.setColor(color); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(strokeWidth*dp);
         pen.setStrokeJoin(Paint.Join.ROUND);
         if (car.count>1) c.drawPath(line,pen);
         pen.setStyle(Paint.Style.FILL);
-        if (connected) c.drawCircle(x,y,1.7f*dp,pen);
+        if (connected) c.drawCircle(x,y,Math.max(1.6f,strokeWidth*.9f)*dp,pen);
     }
 }

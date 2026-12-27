@@ -33,6 +33,11 @@ namespace LapDance
             return double.IsNaN(value) ? "—" : value.ToString("F" + decimals, Ui.Culture);
         }
 
+        internal static string Gear(double value)
+        {
+            return value == Lap.UnknownGear ? "—" : value == -1 ? "R" : value == 0 ? "N" : Number(value, 0);
+        }
+
         internal static string Signed(double value, int decimals)
         {
             if (double.IsNaN(value)) return "—";
@@ -62,14 +67,15 @@ namespace LapDance
 
     internal sealed class Lap
     {
-        internal string FileName, Driver, Track, Car;
-        internal bool Optimal;
+        internal string FileName, Driver, Track, Car, TrackTitle;
+        internal bool Optimal, FromIbt;
+        internal bool RecordedRpm, RecordedSteering;
         internal const int UnknownGear = int.MinValue;
         internal IbtLap Telemetry;
         internal NgpTelemetry Ngp;
         internal int RallyMap = -1;
         internal RunFormat Format;
-        internal bool HasWorld { get { return Format != RunFormat.IRacing; } }
+        internal bool HasWorld { get { return FromIbt || Format != RunFormat.IRacing; } }
         internal bool HasAuxiliaryTelemetry { get { return !HasWorld || IsRally; } }
         internal double OfficialTime;
         internal bool IsRally { get { return Format == RunFormat.Rbr; } }
@@ -85,6 +91,7 @@ namespace LapDance
         {
             switch (Path.GetExtension(filename).ToLowerInvariant())
             {
+                case ".ibt": return IbtRecording.Read(filename);
                 case ".rpl": return RbrReplay.Read(filename);
                 case ".acreplay": return CircuitReplay.ReadAssetto(filename);
                 case ".raf": return CircuitReplay.ReadLfs(filename);
@@ -169,7 +176,8 @@ namespace LapDance
                         point.Time = elapsed + sectorTime;
                         point.Gas = (controls & 255) / 255.0;
                         point.Brake = ((controls >> 8) & 255) / 255.0;
-                        point.Gear = (int)((controls >> 24) & 255);
+                        // The lapfile byte uses 0=reverse, 1=neutral, 2=first.
+                        point.Gear = (int)(controls >> 24) - 1;
                         // The boundary belongs to both sectors. Keep a single station.
                         if (i == 0 && samples.Count > 0) continue;
                         if (samples.Count > 0 && (samples[samples.Count - 1].Time >= point.Time || samples[samples.Count - 1].Distance >= point.Distance))
@@ -240,6 +248,7 @@ namespace LapDance
                 else high = mid;
             }
             Sample a = samples[low], b = samples[high];
+            if (value == (byTime ? a.Time : a.Distance)) return a;
             double t = byTime ? (value - a.Time) / (b.Time - a.Time) : (value - a.Distance) / (b.Distance - a.Distance);
             Sample spatial = b.Jump && t < 1 ? a : b;
             double xy = b.Jump ? (t < 1 ? 0 : 1) : t;
@@ -265,6 +274,13 @@ namespace LapDance
         internal bool Has(Signal channel)
         {
             if (channel == Signal.Speed) return true;
+            if (FromIbt)
+            {
+                if (channel == Signal.Handbrake) return false;
+                if (channel == Signal.Rpm) return RecordedRpm;
+                if (channel == Signal.Steering) return RecordedSteering;
+                return true;
+            }
             if (IsRally) return Ngp != null && Ngp.Has(channel);
             if (HasWorld) return channel != Signal.Handbrake || Format == RunFormat.LiveForSpeed;
             if (channel == Signal.Rpm) return Telemetry != null && Telemetry.HasRpm;
@@ -285,7 +301,7 @@ namespace LapDance
                 case Signal.Speed: return HasWorld ? sample.Speed : double.IsNaN(estimatedSpeed) ? EstimatedSpeed(sample.Distance) : estimatedSpeed;
                 case Signal.Throttle: return sample.Gas;
                 case Signal.Brake: return sample.Brake;
-                case Signal.Gear: return sample.Gear;
+                case Signal.Gear: return sample.Gear == UnknownGear ? double.NaN : sample.Gear;
                 case Signal.Rpm: return HasWorld ? sample.Rpm : Telemetry == null ? double.NaN : Telemetry.At(sample.Time, true);
                 case Signal.Steering: return HasWorld ? sample.Steering : Telemetry == null ? double.NaN : Telemetry.At(sample.Time, false);
                 case Signal.Handbrake: return HasWorld ? sample.Handbrake : double.NaN;
@@ -318,26 +334,34 @@ namespace LapDance
         internal readonly PointF[] Center, RouteA, RouteB;
         internal readonly TrackMap DetailedMap;
         private readonly WorldAxis world;
+        internal readonly bool Mixed;
         internal readonly double PeakOffsetDistance, ClosureError;
         internal bool HasReference { get { return B != null; } }
+        internal Lap RecordedLap { get { return A.FromIbt ? A : B != null && B.FromIbt ? B : null; } }
+        internal Sector[] Sectors { get { return Mixed && A.FromIbt ? B.Sectors : A.Sectors; } }
 
         internal Comparison(Lap a, Lap b)
         {
+            A = a;
+            B = b;
+            Mixed = b != null && a.Format == RunFormat.IRacing && b.Format == RunFormat.IRacing && a.FromIbt != b.FromIbt;
             if (b != null)
             {
-                if (a.Format != b.Format || (a.IsRally ? a.RallyMap != b.RallyMap : !string.Equals(a.Track, b.Track, StringComparison.OrdinalIgnoreCase)) ||
-                    (a.HasWorld && RbrReplay.Planar(a.Samples[0], b.Samples[0]) > 100))
+                if (a.Format != b.Format || !SameLayout(a, b) ||
+                    (a.HasWorld && b.HasWorld && RbrReplay.Planar(a.Samples[0], b.Samples[0]) > 100))
                     throw new InvalidDataException(Ui.T("Нужны два круга одной конфигурации трассы.", "Choose two laps from the same track configuration.") + "\n\nA: " + Values.LayoutLabel(a.Track) + "\nB: " + Values.LayoutLabel(b.Track));
-                if (!a.HasWorld && (Math.Abs(a.Length - b.Length) > 1 || a.Sectors.Length != b.Sectors.Length))
+                double tolerance = Math.Max(10, Math.Min(30, Math.Min(a.Length, b.Length) * .003));
+                if (Mixed ? Math.Abs(a.Length - b.Length) > tolerance :
+                    !a.HasWorld && (Math.Abs(a.Length - b.Length) > 1 || a.Sectors.Length != b.Sectors.Length))
                     throw new InvalidDataException(Ui.T("У кругов разные версии разметки трассы. Нужны круги с одной версии.", "The lap files use different versions of the track layout."));
-                for (int i = 0; i < a.Sectors.Length; i++)
+                for (int i = 0; !Mixed && !a.HasWorld && i < a.Sectors.Length; i++)
                     if (Math.Abs(a.Sectors[i].End - b.Sectors[i].End) > 1)
                         throw new InvalidDataException(Ui.T("Границы секторов не совпадают. Нужны круги с одной версии трассы.", "The sector boundaries differ. Choose laps from the same version of the track."));
             }
-            A = a;
-            B = b;
-            if (a.HasWorld) world = new WorldAxis(a, b);
-            Length = world != null ? world.Reference.Length : HasReference ? Math.Min(a.Length, b.Length) : a.Length;
+            if (a.HasWorld && !Mixed) world = new WorldAxis(a, b);
+            Lap ghost = Mixed ? (a.FromIbt ? b : a) : null;
+            Length = Mixed ? ghost.Length : world != null ? world.Reference.Length : HasReference ? Math.Min(a.Length, b.Length) : a.Length;
+            DetailedMap = Mixed ? TrackMap.ForMixedPair(ghost, RecordedLap) : TrackMap.ForLap(a);
             int intervals = Math.Max(2, Math.Min(10000, (int)Math.Ceiling(Length / 2)));
             Step = Length / intervals;
             Points = new PairPoint[intervals + 1];
@@ -355,8 +379,8 @@ namespace LapDance
             Center = new PointF[Points.Length];
             RouteA = new PointF[Points.Length];
             if (HasReference) RouteB = new PointF[Points.Length];
-            DetailedMap = TrackMap.ForLap(a);
-            if (a.HasWorld)
+            if (Mixed) BuildMixedRoutes();
+            else if (a.HasWorld)
             {
                 for (int i = 0; i < Points.Length; i++)
                 {
@@ -371,6 +395,39 @@ namespace LapDance
         }
 
         internal static PointF World(Sample point) { return new PointF((float)point.X, (float)point.Y); }
+
+        private static bool SameLayout(Lap a, Lap b)
+        {
+            if (a.IsRally) return a.RallyMap == b.RallyMap;
+            if (string.Equals(a.Track, b.Track, StringComparison.OrdinalIgnoreCase)) return true;
+            if (a.Format != RunFormat.IRacing) return false;
+            string key = TrackElevation.TrackKey(a.Track);
+            return key != null && key == TrackElevation.TrackKey(b.Track);
+        }
+
+        private void BuildMixedRoutes()
+        {
+            for (int i = 0; i < Points.Length; i++)
+            {
+                PairPoint point = Points[i];
+                Sample recorded = A.FromIbt ? point.A : point.B;
+                Sample ghost = A.FromIbt ? point.B : point.A;
+                PointF position = World(recorded), left;
+                if (DetailedMap != null) DetailedMap.AtFraction(point.Distance / Length, out Center[i], out left);
+                else
+                {
+                    Center[i] = position;
+                    double station = recorded.Distance;
+                    Sample before = RecordedLap.At(station - 6), after = RecordedLap.At(station + 6);
+                    double dx = after.X - before.X, dy = after.Y - before.Y;
+                    double span = Math.Sqrt(dx * dx + dy * dy);
+                    left = span < .001 ? PointF.Empty : new PointF((float)(dy / span), (float)(-dx / span));
+                }
+                PointF reconstructed = Shift(Center[i], left.X, left.Y, ghost.Lateral);
+                RouteA[i] = A.FromIbt ? position : reconstructed;
+                RouteB[i] = A.FromIbt ? reconstructed : position;
+            }
+        }
 
         private void BuildDetailedMap()
         {
@@ -387,6 +444,20 @@ namespace LapDance
         {
             distance = Values.Clamp(distance, 0, Length);
             if (world != null) return world.At(distance);
+            if (Mixed)
+            {
+                Sample a = A.At(NativeDistance(A, distance)), b = B.At(NativeDistance(B, distance));
+                Sample gps = A.FromIbt ? a : b;
+                gps.Lateral = double.NaN;
+                if (DetailedMap != null)
+                {
+                    PointF center, left;
+                    DetailedMap.AtFraction(distance / Length, out center, out left);
+                    gps.Lateral = (gps.X - center.X) * left.X + (gps.Y - center.Y) * left.Y;
+                }
+                if (A.FromIbt) a = gps; else b = gps;
+                return new PairPoint { Distance = distance, A = a, B = b, SpeedA = A.SignalAt(a, Signal.Speed), SpeedB = B.SignalAt(b, Signal.Speed) };
+            }
             bool finish = distance >= Length;
             double distanceA = finish ? A.Length : distance;
             PairPoint point = new PairPoint { Distance = distance, A = A.At(distanceA), SpeedA = A.EstimatedSpeed(distanceA) };
@@ -397,6 +468,14 @@ namespace LapDance
                 point.SpeedB = B.EstimatedSpeed(distanceB);
             }
             return point;
+        }
+
+        internal double NativeDistance(Lap lap, double distance) { return Mixed ? distance / Length * lap.Length : distance; }
+        internal double ReplayDistance(Lap lap, double distance) { return Mixed ? distance / lap.Length * Length : distance; }
+
+        internal PointF ReplayPoint(Lap lap, Sample point, PointF[] route)
+        {
+            return lap.HasWorld ? World(point) : MapAt(route, ReplayDistance(lap, point.Distance));
         }
 
         internal PointF MapAt(PointF[] line, double distance)

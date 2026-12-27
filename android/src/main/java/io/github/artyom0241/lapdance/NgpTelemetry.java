@@ -20,6 +20,8 @@ final class NgpTelemetry {
     }
 
     boolean has(Signal signal) { return channels[signal.ordinal()]; }
+    int frameCount() { return times.length; }
+    double timeAt(int index) { return times[index]; }
 
     double at(double time,Signal signal) {
         if (!has(signal) || !(time>=times[0] && time<=times[times.length-1])) return Double.NaN;

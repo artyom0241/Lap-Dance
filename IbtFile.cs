@@ -62,12 +62,17 @@ namespace LapDance
 
         internal Dictionary<string, string> WeekendInfo()
         {
-            var info = new Dictionary<string, string>(StringComparer.Ordinal);
             if (infoOffset < HeaderSize || infoLength <= 0 || infoLength > 8 * 1024 * 1024 ||
-                infoOffset + (long)infoLength > dataOffset) return info;
+                infoOffset + (long)infoLength > dataOffset) return new Dictionary<string, string>(StringComparer.Ordinal);
             bytes.Position = infoOffset;
             byte[] yaml = reader.ReadBytes(infoLength);
-            using (var input = new StringReader(Encoding.UTF8.GetString(yaml)))
+            return ParseWeekendInfo(Encoding.UTF8.GetString(yaml));
+        }
+
+        internal static Dictionary<string, string> ParseWeekendInfo(string yaml)
+        {
+            var info = new Dictionary<string, string>(StringComparer.Ordinal);
+            using (var input = new StringReader(yaml))
             {
                 bool weekend = false;
                 string line;

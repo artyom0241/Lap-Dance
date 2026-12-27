@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Sim racing telemetry and replay analysis")]
-[assembly: System.Reflection.AssemblyVersion("1.11.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.12.0.0")]
 
 namespace LapDance
 {
@@ -19,7 +19,8 @@ namespace LapDance
 
         private readonly Preferences preferences;
         private readonly ElevationProfiles profiles;
-        private readonly LiveSession liveSession = new LiveSession();
+        private TrackElevation activeElevation;
+        private readonly LiveSession liveSession;
         private readonly Session session;
         private readonly MapView map;
         private readonly ChartView chart, comparisonCharts;
@@ -40,7 +41,7 @@ namespace LapDance
         private Button swap, fit, peak, plus, minus, full, mapChoice, telemetryFiles, race;
         private FlowLayoutPanel sectors;
         private string directory;
-        private bool readingTelemetry;
+        private bool readingTelemetry, readingRuns;
         private readonly bool checkUpdates;
         private ReleaseCheck pendingUpdate;
         private ReleaseCheck latestRelease;
@@ -54,8 +55,9 @@ namespace LapDance
             checkUpdates = persistent;
             session = new Session(this);
             preferences = new Preferences(persistent);
-            profiles = profileStore ?? new ElevationProfiles(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LapDance", "TrackProfiles"));
+            liveSession = new LiveSession(preferences);
+            string trackProfiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LapDance", "TrackProfiles");
+            profiles = profileStore ?? new ElevationProfiles(trackProfiles);
             Ui.English = preferences.English;
             Theme.Apply(preferences.Light, preferences.CurrentPalette);
             Text = "Lap Dance";
@@ -252,7 +254,7 @@ namespace LapDance
 
         private RacePanel CreateRacePanel(RacePanel previous)
         {
-            return new RacePanel(session.Data, preferences.Map, previous, profiles.Load(session.Data.A), ImportElevation);
+            return new RacePanel(session.Data, preferences.Map, previous, activeElevation, ImportElevation);
         }
 
         private void ShowFaq()
@@ -533,9 +535,9 @@ namespace LapDance
             return label;
         }
 
-        internal static CapsuleButton ActionButton(string text, int width, bool primary = false, Glyph glyph = Glyph.None)
+        internal static CapsuleButton ActionButton(string text, int width, bool primary = false, Glyph glyph = Glyph.None, Color? surrounding = null)
         {
-            return new CapsuleButton {
+            return new CapsuleButton(surrounding) {
                 Text = text, Width = width, Height = 34, Font = Theme.Font(9, true), ForeColor = Theme.Text, Primary = primary, Glyph = glyph,
                 UseVisualStyleBackColor = false, UseMnemonic = false, Margin = new Padding(3, 0, 3, 0)
             };
@@ -562,13 +564,18 @@ namespace LapDance
             RebuildUi();
         }
 
-        private ContextMenuStrip NewMenu()
+        private ContextMenuStrip NewMenu() { return NewMenu(this); }
+
+        internal static ContextMenuStrip NewMenu(Control owner)
         {
             ContextMenuStrip result = new ContextMenuStrip {
                 Font = Theme.Font(10), ForeColor = Theme.Text,
                 Renderer = new ToolStripProfessionalRenderer(new MenuPalette()) { RoundedEdges = true }
             };
-            result.Closed += delegate { BeginInvoke(new Action(result.Dispose)); };
+            result.Closed += delegate {
+                if (owner.IsHandleCreated && !owner.Disposing) owner.BeginInvoke(new Action(result.Dispose));
+                else result.Dispose();
+            };
             return result;
         }
 
@@ -613,9 +620,13 @@ namespace LapDance
                     return result;
                 });
                 if (IsDisposed) return;
-                bool applies = session.Data != null && !session.Data.A.HasWorld &&
+                bool applies = session.Data != null && session.Data.A.Format == RunFormat.IRacing &&
                     imported.Key == TrackElevation.TrackKey(session.Data.A.Track) && imported.Profile.Matches(session.Data.Length);
-                if (applies && racePanel != null) racePanel.SetElevation(imported.Profile);
+                if (applies)
+                {
+                    activeElevation = imported.Profile;
+                    if (racePanel != null) racePanel.SetElevation(activeElevation);
+                }
                 string message = string.Format(Ui.Culture,
                     Ui.T("{0}\nПрофиль сохранён. Перепад высот {1:0.#} м.", "{0}\nElevation profile saved. Elevation change {1:0.#} m."),
                     imported.Title, imported.Profile.Maximum - imported.Profile.Minimum);
@@ -654,7 +665,7 @@ namespace LapDance
                 string label = slot == 0 ? "A" : "B";
                 string format = lap.IsRally ? "NGP" : "IBT";
                 string suffix = HasReference ? " · " + label : "";
-                string open = Ui.T("Открыть ", "Open ") + format + suffix;
+                string open = Ui.T("Прикрепить ", "Attach ") + format + suffix;
                 menu.Items.Add(MenuItem(open, lap.TelemetryFile != null, !lap.Optimal, delegate { SelectTelemetry(slot); }));
                 if (lap.TelemetryFile != null)
                     menu.Items.Add(MenuItem(Ui.T("Убрать ", "Remove ") + format + suffix, false, true,
@@ -688,6 +699,11 @@ namespace LapDance
                 {
                     target.Telemetry = telemetry as IbtLap;
                     target.Ngp = telemetry as NgpTelemetry;
+                    if (target.Telemetry != null && target.Telemetry.Elevation != null)
+                    {
+                        activeElevation = ElevationFor(target);
+                        if (racePanel != null) racePanel.SetElevation(activeElevation);
+                    }
                     session.RefreshTelemetry();
                     RefreshLaps();
                 }
@@ -709,8 +725,8 @@ namespace LapDance
         {
             telemetryFiles.Enabled = !readingTelemetry && Array.Exists(laps, lap => lap != null && !lap.Optimal && lap.HasAuxiliaryTelemetry);
             bool rally = laps[0] != null && laps[0].IsRally;
-            telemetryFiles.Visible = laps[0] == null || laps[0].HasAuxiliaryTelemetry;
-            telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение…", "Reading…") : rally ? Ui.T("Лог NGP ▾", "NGP log ▾") : Ui.T("Данные IBT ▾", "IBT data ▾");
+            telemetryFiles.Visible = laps[0] == null || Array.Exists(laps, lap => lap != null && lap.HasAuxiliaryTelemetry);
+            telemetryFiles.Text = readingTelemetry ? Ui.T("Чтение…", "Reading…") : rally ? Ui.T("Лог NGP ▾", "NGP log ▾") : Ui.T("Доп. IBT ▾", "IBT add-on ▾");
             race.Enabled = !readingTelemetry && session.Data != null;
         }
 
@@ -726,65 +742,90 @@ namespace LapDance
 
         private void SelectLaps()
         {
+            if (readingRuns) return;
             using (OpenFileDialog dialog = Dialog(true))
             {
-                if (dialog.ShowDialog(this) == DialogResult.OK) TryOpen(delegate { OpenPaths(dialog.FileNames); });
+                if (dialog.ShowDialog(this) == DialogResult.OK) TryOpen(dialog.FileNames);
             }
         }
 
         private void SelectSingle(int index)
         {
+            if (readingRuns) return;
             using (OpenFileDialog dialog = Dialog(false))
             {
-                if (dialog.ShowDialog(this) == DialogResult.OK) TryOpen(delegate { OpenAt(index, dialog.FileName); });
+                if (dialog.ShowDialog(this) == DialogResult.OK) TryOpen(dialog.FileNames, index);
             }
         }
 
         private OpenFileDialog Dialog(bool multiple)
         {
             return new OpenFileDialog {
-                Filter = Ui.T("Заезды", "Runs") + " (*.blap;*.olap;*.rpl;*.acreplay;*.raf)|*.blap;*.olap;*.rpl;*.acreplay;*.raf|" +
+                Filter = Ui.T("Заезды", "Runs") + " (*.blap;*.olap;*.ibt;*.rpl;*.acreplay;*.raf)|*.blap;*.olap;*.ibt;*.rpl;*.acreplay;*.raf|" +
                     "Assetto Corsa (*.acreplay)|*.acreplay|Live for Speed (*.raf)|*.raf|" +
                     Ui.T("Реплеи RBR RSF", "RBR RSF replays") + " (*.rpl)|*.rpl|" +
-                    Ui.T("Круги iRacing", "iRacing laps") + " (*.blap;*.olap)|*.blap;*.olap", Multiselect = multiple,
+                    Ui.T("Круги и телеметрия iRacing", "iRacing laps and telemetry") + " (*.blap;*.olap;*.ibt)|*.blap;*.olap;*.ibt", Multiselect = multiple,
                 Title = multiple ? Ui.T("Выбери один или два заезда", "Choose one or two runs") : Ui.T("Выбери заезд", "Choose a run"),
                 InitialDirectory = Directory.Exists(directory) ? directory : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 RestoreDirectory = true, CheckFileExists = true
             };
         }
 
-        private void TryOpen(Action action)
+        private async void TryOpen(string[] paths, int? slot = null)
         {
-            try { action(); }
-            catch (InvalidDataException error) { MessageBox.Show(this, error.Message, Ui.T("Не удалось открыть круг", "Couldn't open lap"), MessageBoxButtons.OK, MessageBoxIcon.Information); }
-            catch (IOException error) { MessageBox.Show(this, error.Message, Ui.T("Ошибка чтения файла", "File read error"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
-            catch (UnauthorizedAccessException error) { MessageBox.Show(this, error.Message, Ui.T("Ошибка чтения файла", "File read error"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            if (readingRuns) return;
+            readingRuns = UseWaitCursor = true;
+            try
+            {
+                Lap[] lapsRead = await Task.Run(() => ReadPaths(paths));
+                if (IsDisposed) return;
+                if (slot.HasValue) OpenAt(slot.Value, lapsRead[0]);
+                else SetLaps(lapsRead[0], lapsRead[1]);
+                directory = Path.GetDirectoryName(paths[0]);
+            }
+            catch (InvalidDataException error)
+            {
+                if (!IsDisposed) MessageBox.Show(this, error.Message, Ui.T("Не удалось открыть круг", "Couldn't open lap"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException)) throw;
+                if (!IsDisposed) MessageBox.Show(this, error.Message, Ui.T("Ошибка чтения файла", "File read error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                readingRuns = false;
+                if (!IsDisposed) UseWaitCursor = false;
+            }
         }
 
         internal void OpenPaths(string[] paths)
         {
-            if (paths.Length == 0 || paths.Length > 2) throw new InvalidDataException(Ui.T("Выбери один или два файла заезда.", "Select one or two run files."));
-            Lap a = Lap.Read(paths[0]);
-            Lap b = paths.Length == 2 ? Lap.Read(paths[1]) : null;
-            SetLaps(a, b);
+            Lap[] lapsRead = ReadPaths(paths);
+            SetLaps(lapsRead[0], lapsRead[1]);
             directory = Path.GetDirectoryName(paths[0]);
         }
 
-        private void OpenAt(int index, string path)
+        private static Lap[] ReadPaths(string[] paths)
         {
-            Lap selected = Lap.Read(path);
+            if (paths.Length == 0 || paths.Length > 2) throw new InvalidDataException(Ui.T("Выбери один или два файла заезда.", "Select one or two run files."));
+            return new[] { Lap.Read(paths[0]), paths.Length == 2 ? Lap.Read(paths[1]) : null };
+        }
+
+        private void OpenAt(int index, Lap selected)
+        {
             try { SetLaps(index == 0 ? selected : laps[0], index == 1 ? selected : laps[1]); }
             catch (InvalidDataException error)
             {
                 throw new InvalidDataException(error.Message + "\n\n" + Ui.T("Для смены трассы выбери файлы через «Открыть».", "Use ‘Open’ to switch to a different track."));
             }
-            directory = Path.GetDirectoryName(path);
         }
 
         private void SetLaps(Lap a, Lap b)
         {
             if (a == null) { a = b; b = null; }
             Comparison comparison = a == null ? null : new Comparison(a, b);
+            activeElevation = a == null ? null : ElevationFor(a) ?? ElevationFor(b) ?? profiles.Load(a);
             if (faqOpen || liveOpen) ShowTab(false);
             if (racePanel != null)
             {
@@ -798,6 +839,14 @@ namespace LapDance
             RefreshLaps();
         }
 
+        private TrackElevation ElevationFor(Lap lap)
+        {
+            if (lap == null || lap.Format != RunFormat.IRacing) return null;
+            TrackElevation elevation = lap.Telemetry == null ? TrackElevation.FromRecordedLap(lap) : lap.Telemetry.Elevation;
+            if (elevation != null) profiles.Remember(lap, elevation);
+            return elevation;
+        }
+
         private void RefreshLaps()
         {
             for (int i = 0; i < laps.Length; i++)
@@ -807,7 +856,7 @@ namespace LapDance
                     (string.IsNullOrWhiteSpace(lap.Driver) ? lap.FileName : lap.Driver);
                 lapTimes[i].Text = lap == null ? "" : (lap.IsRally && lap.OfficialTime == 0 ? "≈ " : "") + Values.LapTime(lap.OfficialTime > 0 ? lap.OfficialTime : lap.Duration);
                 lapTimes[i].Visible = lap != null;
-                fileMetadata[i].Text = lap == null ? "BLAP / OLAP / RPL / ACREPLAY / RAF" : (lap.HasWorld ? lap.FormatLabel + " · " : lap.Optimal ? Ui.T("Оптимальный · ", "Optimal · ") : Ui.T("Лучший · ", "Best · ")) + lap.FileName;
+                fileMetadata[i].Text = lap == null ? "BLAP / OLAP / IBT / RPL / ACREPLAY / RAF" : (lap.HasWorld ? lap.FormatLabel + " · " : lap.Optimal ? Ui.T("Оптимальный · ", "Optimal · ") : Ui.T("Лучший · ", "Best · ")) + lap.FileName;
                 fileButtons[i].Text = lap != null ? Ui.T("Заменить", "Replace") : i == 0 ? Ui.T("Открыть", "Open") : Ui.T("Добавить", "Add");
                 tips.SetToolTip(fileMetadata[i], lap == null ? Ui.T("Выбери локальный файл круга.", "Choose a local lap file.") :
                     TrackName(lap) + " · " + CarName(lap) + "\n" + lap.FileName + (lap.TelemetryFile == null ? "" : "\n" + (lap.IsRally ? "NGP · " : "IBT · ") + lap.TelemetryFile));
@@ -817,7 +866,8 @@ namespace LapDance
             bool ready = session.Data != null;
             bool paired = HasReference;
             fit.Enabled = plus.Enabled = minus.Enabled = full.Enabled = ready;
-            peak.Visible = swap.Visible = paired;
+            swap.Visible = paired;
+            peak.Visible = paired && (!session.Data.Mixed || session.Data.DetailedMap != null);
             comparisonTab.Text = paired ? Ui.T("Сравнение", "Comparison") : Ui.T("Обзор", "Overview");
             comparisonCharts.Visible = paired;
             mapBody.RowStyles[0].Height = paired ? 70 : 100;
@@ -837,7 +887,8 @@ namespace LapDance
         private string TrackName(Lap lap)
         {
             TrackMap detail = session.Data == null ? null : session.Data.DetailedMap;
-            return detail != null && !string.IsNullOrEmpty(detail.Title) ? detail.Title : Values.LayoutLabel(lap.Track);
+            return detail != null && !string.IsNullOrEmpty(detail.Title) ? detail.Title :
+                string.IsNullOrEmpty(lap.TrackTitle) ? Values.LayoutLabel(lap.Track) : lap.TrackTitle;
         }
 
         private static string CarName(Lap lap)
@@ -859,8 +910,16 @@ namespace LapDance
                 hint += "\n" + Ui.T("Официальная схема iRacing, привязанная к дистанции круга. Ширина полотна условная.",
                     "Official iRacing track map aligned to lap distance. Track width is schematic.");
             }
+            else if (data != null && data.RecordedLap != null)
+                mapNote.Text += "  |  GPS · IBT";
             else if (data != null && data.ClosureError / data.Length > 0.05)
                 hint += "\n" + Ui.T("Форма трассы приблизительная. Точные поперечные смещения видны на графике.", "Approximate track shape. Use the chart for lateral distances.");
+            if (data != null && data.Mixed)
+            {
+                mapNote.Text += "  |  " + Ui.T("Привязка призрака приблизительная", "Approximate ghost alignment");
+                hint += "\n" + Ui.T("IBT показывает записанные координаты. Положение призрака рассчитано по дистанции и поперечному смещению.",
+                    "IBT uses recorded coordinates. The ghost is placed using its lap distance and lateral offset.");
+            }
             tips.SetToolTip(mapNote, hint);
         }
 
@@ -871,10 +930,11 @@ namespace LapDance
             Comparison data = session.Data;
             if (data != null)
             {
-                for (int i = 0; i < data.A.Sectors.Length; i++)
+                for (int i = 0; i < data.Sectors.Length; i++)
                 {
-                    Sector sector = data.A.Sectors[i];
-                    double time = data.HasReference ? sector.Seconds - data.B.Sectors[i].Seconds : sector.Seconds;
+                    Sector sector = data.Sectors[i];
+                    double time = data.Mixed ? data.At(sector.End).Gap - data.At(sector.Start).Gap :
+                        data.HasReference ? sector.Seconds - data.B.Sectors[i].Seconds : sector.Seconds;
                     string duration = data.HasReference ? Values.Signed(time, 2) : Values.Number(time, 2);
                     Button button = ActionButton("S" + (i + 1) + "  " + duration + Ui.T(" с", " s"), 99);
                     if (data.HasReference) button.ForeColor = time > 0 ? Theme.Red : Theme.Blue;
@@ -915,13 +975,14 @@ namespace LapDance
             if (data.HasReference)
             {
                 values[1].Text = double.IsNaN(point.Gap) ? "—" : (data.A.IsRally ? "≈ " : "") + Values.Signed(point.Gap, 3) + Ui.T(" с", " s");
-                values[2].Text = double.IsNaN(point.Offset) ? "—" : Values.Number(Math.Abs(point.Offset), 1) + Ui.T(" м", " m") + (Math.Abs(point.Offset) < 0.05 ? "" : point.Offset > 0 ? Ui.T(" левее", " left") : Ui.T(" правее", " right"));
+                values[2].Text = double.IsNaN(point.Offset) ? "—" : (data.Mixed ? "≈ " : "") +
+                    Values.Number(Math.Abs(point.Offset), 1) + Ui.T(" м", " m") + (Math.Abs(point.Offset) < 0.05 ? "" : point.Offset > 0 ? Ui.T(" левее", " left") : Ui.T(" правее", " right"));
             }
             else
             {
                 values[1].Text = (data.A.IsRally ? "≈ " : "") + Values.LapTime(point.A.Time);
                 double gear = data.A.SignalAt(point.A, Signal.Gear);
-                values[2].Text = gear == 0 ? "N" : Values.Number(gear, 0);
+                values[2].Text = Values.Gear(gear);
             }
             values[3].Text = ShowSignal(data, point, Signal.Speed, Ui.T(" км/ч", " km/h"), 1);
             values[4].Text = ShowSignal(data, point, Signal.Throttle, " %", 100);
@@ -969,12 +1030,17 @@ namespace LapDance
         private void OnFileDrop(object sender, DragEventArgs e)
         {
             string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (paths != null) TryOpen(delegate { OpenPaths(paths); });
+            if (paths != null) TryOpen(paths);
         }
 
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {
             if (key == (Keys.Control | Keys.O)) { SelectLaps(); return true; }
+            if (raceOpen && racePanel != null)
+            {
+                if (racePanel.SpeedMenuOpen) return base.ProcessCmdKey(ref message, key);
+                if (racePanel.HandlePlaybackKey(key, (message.LParam.ToInt64() & (1L << 30)) != 0)) return true;
+            }
             if (raceOpen || faqOpen || liveOpen)
             {
                 if (key == Keys.Escape) { ShowTab(false); return true; }
@@ -1027,7 +1093,7 @@ namespace LapDance
             Application.SetCompatibleTextRenderingDefault(false);
             if (WindowsUpdater.HandleStartup(ref paths)) return;
             MainForm form = new MainForm();
-            if (paths.Length > 0) form.Shown += delegate { form.TryOpen(delegate { form.OpenPaths(paths); }); };
+            if (paths.Length > 0) form.Shown += delegate { form.TryOpen(paths); };
             Application.Run(form);
         }
     }

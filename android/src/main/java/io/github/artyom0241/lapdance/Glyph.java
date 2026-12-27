@@ -9,16 +9,18 @@ import android.graphics.drawable.Drawable;
 import android.widget.TextView;
 
 enum Glyph {
-    SETTINGS, COMPARE, RACE, PLAY, PAUSE, RESTART, CLOCK, FOLLOW, FIT, DOWNLOAD, REFRESH, FOLDER, LAYERS;
+    SETTINGS, COMPARE, RACE, PLAY, PAUSE, RESTART, FINISH, CLOCK, FOLLOW, FIT, DOWNLOAD, REFRESH, FOLDER, LAYERS;
 
     void attach(TextView view) {
         float density=view.getResources().getDisplayMetrics().density;
         int size=Math.round(16*density);
-        Drawable icon=new Mark(this,view.getCurrentTextColor());
+        Drawable icon=icon(view.getCurrentTextColor());
         icon.setBounds(0,0,size,size);
         view.setCompoundDrawablePadding(Math.round(5*density));
         view.setCompoundDrawablesRelative(icon,null,null,null);
     }
+
+    Drawable icon(int color) { return new Mark(this,color); }
 
     private static final class Mark extends Drawable {
         private final Glyph type;
@@ -53,6 +55,7 @@ enum Glyph {
                 case PLAY: pen.setStyle(Paint.Style.FILL); line(c,4,2,14,8,4,14,4,2); break;
                 case PAUSE: c.drawLine(5,3,5,13,pen); c.drawLine(11,3,11,13,pen); break;
                 case RESTART: c.drawLine(3,3,3,13,pen); line(c,12,3,5,8,12,13,12,3); break;
+                case FINISH: c.drawLine(13,3,13,13,pen); line(c,4,3,11,8,4,13,4,3); break;
                 case CLOCK: c.drawCircle(8,8,6,pen); line(c,8,4,8,8,11,9); break;
                 case FOLLOW:
                     c.drawCircle(8,8,5,pen); c.drawCircle(8,8,1,pen);

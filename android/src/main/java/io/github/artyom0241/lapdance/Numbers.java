@@ -26,6 +26,10 @@ final class Numbers {
         return (value > 0 ? "+" : "−") + value(Math.abs(value),precision);
     }
 
+    String gear(double value) {
+        return value==Integer.MIN_VALUE ? "—" : value==-1 ? "R" : value==0 ? "N" : value(value,0);
+    }
+
     String lap(double seconds) {
         if (!Double.isFinite(seconds)) return "—";
         long ms = Math.round(seconds*1000);

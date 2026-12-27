@@ -29,29 +29,54 @@ namespace LapDance
                     control.Region = new Region(shape);
             if (old != null) old.Dispose();
         }
+
+        internal static void PaintFrame(Graphics graphics, Rectangle bounds, float radius, Color surrounding, Color fill, Color stroke)
+        {
+            using (var background = new SolidBrush(surrounding)) graphics.FillRectangle(background, bounds);
+            if (bounds.Width < 2 || bounds.Height < 2) return;
+            GraphicsState state = graphics.Save();
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath path = Rounded(new RectangleF(bounds.Left + .5f, bounds.Top + .5f, bounds.Width - 1, bounds.Height - 1), radius))
+            using (var brush = new SolidBrush(fill))
+            {
+                graphics.FillPath(brush, path);
+                if (!stroke.IsEmpty)
+                    using (var pen = new Pen(stroke)) graphics.DrawPath(pen, path);
+            }
+            graphics.Restore(state);
+        }
     }
 
     internal sealed class CardPanel : TableLayoutPanel
     {
         private readonly int radius;
         private readonly bool border, header;
+        private readonly Color? surrounding;
 
-        internal CardPanel(int radius, bool border, bool header)
+        internal CardPanel(int radius, bool border, bool header, Color? surrounding = null)
         {
             this.radius = radius;
             this.border = border;
             this.header = header;
+            this.surrounding = surrounding;
             SetStyle(ControlStyles.ResizeRedraw, true);
+            if (surrounding.HasValue) DoubleBuffered = true;
         }
 
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            Chrome.Clip(this, radius);
+            if (!surrounding.HasValue) Chrome.Clip(this, radius);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
+            if (surrounding.HasValue)
+            {
+                Chrome.PaintFrame(e.Graphics, ClientRectangle, radius * e.Graphics.DpiX / 96f, surrounding.Value,
+                    BackColor, border ? Theme.Border : Color.Empty);
+                return;
+            }
             if (!header || Width < 2 || Height < 2)
             {
                 base.OnPaintBackground(e);
@@ -65,7 +90,7 @@ namespace LapDance
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            if (!border || Width < 3 || Height < 3) return;
+            if (surrounding.HasValue || !border || Width < 3 || Height < 3) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (Pen pen = new Pen(Theme.Border))
             using (GraphicsPath shape = Chrome.Rounded(new RectangleF(.5f, .5f, Width - 1.1f, Height - 1.1f), radius))
@@ -76,12 +101,15 @@ namespace LapDance
     internal sealed class CapsuleButton : Button
     {
         private bool hot, pressed;
+        private readonly Color? surrounding;
         internal bool Primary { get; set; }
         internal Glyph Glyph { get; set; }
 
-        internal CapsuleButton()
+        internal CapsuleButton(Color? surrounding = null)
         {
+            this.surrounding = surrounding;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
+            if (surrounding.HasValue) DoubleBuffered = true;
             FlatStyle = FlatStyle.Flat;
             Cursor = Cursors.Hand;
         }
@@ -89,7 +117,7 @@ namespace LapDance
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            Chrome.Clip(this, Height / 2f);
+            if (!surrounding.HasValue) Chrome.Clip(this, Height / 2f);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e) { }
@@ -102,11 +130,17 @@ namespace LapDance
             if (Primary && Enabled && (hot || active)) fill = Theme.Mix(Theme.Accent, Theme.AccentInk, active ? .20 : .10);
             Color stroke = Focused && ShowFocusCues ? Theme.Accent : Primary && Enabled ? fill : Theme.Border;
             Color ink = !Enabled ? Theme.Muted : Primary ? Theme.AccentInk : ForeColor;
-            e.Graphics.Clear(stroke);
+            if (surrounding.HasValue)
+                Chrome.PaintFrame(e.Graphics, ClientRectangle, Height / 2f, surrounding.Value, fill, stroke);
+            else
+            {
+                e.Graphics.Clear(stroke);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath shape = Chrome.Rounded(new RectangleF(1, 1, Width - 2, Height - 2), Height / 2f - 1))
+                using (SolidBrush brush = new SolidBrush(fill))
+                    e.Graphics.FillPath(brush, shape);
+            }
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath shape = Chrome.Rounded(new RectangleF(1, 1, Width - 2, Height - 2), Height / 2f - 1))
-            using (SolidBrush brush = new SolidBrush(fill))
-                e.Graphics.FillPath(brush, shape);
             var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
             Rectangle area = ClientRectangle;
@@ -132,7 +166,7 @@ namespace LapDance
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
     }
 
-    internal enum Glyph { None, Settings, Compare, Race, Play, Pause, Restart, Clock, Follow, Fit, Download, Refresh, Folder, Layers }
+    internal enum Glyph { None, Settings, Compare, Race, Play, Pause, Restart, Finish, Clock, Follow, Fit, Download, Refresh, Folder, Layers, Sound }
 
     internal static class ButtonGlyph
     {
@@ -164,6 +198,7 @@ namespace LapDance
                         break;
                     case Glyph.Pause: g.DrawLine(p,5,3,5,13); g.DrawLine(p,11,3,11,13); break;
                     case Glyph.Restart: g.DrawLine(p,3,3,3,13); Line(g,p,12,3,5,8,12,13,12,3); break;
+                    case Glyph.Finish: g.DrawLine(p,13,3,13,13); Line(g,p,4,3,11,8,4,13,4,3); break;
                     case Glyph.Clock: g.DrawEllipse(p,2,2,12,12); Line(g,p,8,4,8,8,11,9); break;
                     case Glyph.Follow:
                         g.DrawEllipse(p,3,3,10,10); g.DrawEllipse(p,7,7,2,2);
@@ -173,6 +208,10 @@ namespace LapDance
                     case Glyph.Refresh: g.DrawArc(p,2,2,12,12,26,291); Line(g,p,14,2,14,6,10,6); break;
                     case Glyph.Folder: Line(g,p,2,13,2,4,7,4,9,6,14,6,14,13,2,13); break;
                     case Glyph.Layers: Line(g,p,1,6,8,2,15,6,8,10,1,6); Line(g,p,1,10,8,14,15,10); break;
+                    case Glyph.Sound:
+                        Line(g,p,2,6,5,6,8,3,8,13,5,10,2,10,2,6);
+                        g.DrawArc(p,4.5f,4.5f,8,7,-56,112); g.DrawArc(p,4,2,11,12,-57,114);
+                        break;
                 }
             }
             g.Restore(state);

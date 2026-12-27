@@ -22,6 +22,8 @@ namespace LapDance
         internal string LightPalette = Palette.Light[0].Id;
         internal Palette CurrentPalette { get { return Palette.Find(Light, Light ? LightPalette : DarkPalette); } }
         internal TrackMode Map = TrackMode.Diagram;
+        internal readonly CueTone[] PedalSounds = { CueTone.High, CueTone.Low, CueTone.Double };
+        private static readonly string[] SoundKeys = { "brakeOnSound", "brakeOffSound", "throttleOnSound" };
         private readonly string filename;
 
         internal Preferences(bool persistent)
@@ -47,6 +49,10 @@ namespace LapDance
                     if (key == "lightPalette") LightPalette = Palette.Find(true, value).Id;
                     TrackMode mode;
                     if (key == "map" && Enum.TryParse(value, true, out mode) && Enum.IsDefined(typeof(TrackMode), mode)) Map = mode;
+                    int signal = Array.IndexOf(SoundKeys, key);
+                    CueTone tone;
+                    if (signal >= 0 && Enum.TryParse(value, true, out tone) && Enum.IsDefined(typeof(CueTone), tone))
+                        PedalSounds[signal] = tone;
                 }
             }
             catch (IOException) { }
@@ -63,7 +69,8 @@ namespace LapDance
                 temporary = filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 File.WriteAllLines(temporary, new[] {
                     "language=" + (English ? "en" : "ru"), "theme=" + (Light ? "light" : "dark"),
-                    "darkPalette=" + DarkPalette, "lightPalette=" + LightPalette, "map=" + Map
+                    "darkPalette=" + DarkPalette, "lightPalette=" + LightPalette, "map=" + Map,
+                    SoundKeys[0] + "=" + PedalSounds[0], SoundKeys[1] + "=" + PedalSounds[1], SoundKeys[2] + "=" + PedalSounds[2]
                 }, Encoding.UTF8);
                 if (File.Exists(filename)) File.Replace(temporary, filename, null);
                 else File.Move(temporary, filename);

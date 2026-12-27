@@ -14,14 +14,16 @@ namespace LapDance
 
         internal readonly string FileName;
         internal readonly bool HasRpm, HasSteering;
+        internal readonly TrackElevation Elevation;
         private readonly Frame[] frames;
 
-        private IbtLap(string filename, Frame[] frames, bool rpm, bool steering)
+        private IbtLap(string filename, Frame[] frames, bool rpm, bool steering, TrackElevation elevation)
         {
             FileName = Path.GetFileName(filename);
             this.frames = frames;
             HasRpm = rpm;
             HasSteering = steering;
+            Elevation = elevation;
         }
 
         internal double At(double time, bool rpm)
@@ -46,18 +48,48 @@ namespace LapDance
                 throw new InvalidDataException(Ui.T("Оптимальный OLAP может состоять из секторов разных кругов. Для сопоставления выбери BLAP.",
                     "An optimal OLAP can combine sectors from different laps. Select the recorded BLAP to attach an IBT."));
 
+            Frame[] matched;
+            bool hasRpm, hasSteering;
             using (var file = new IbtFile(filename))
             {
                 int time = file.Column("SessionTime", IbtFile.Double), progress = file.Column("LapDistPct", IbtFile.Float);
                 int rpm = file.Column("RPM", IbtFile.Float), steering = file.Column("SteeringWheelAngle", IbtFile.Float);
                 if (time < 0 || progress < 0 || (rpm < 0 && steering < 0)) throw IbtFile.Invalid();
 
-                Frame[] matched = MatchLap(file, time, progress, rpm, steering, target);
+                matched = MatchLap(file, time, progress, rpm, steering, target);
                 if (matched == null)
                     throw new InvalidDataException(Ui.T("В IBT не найден полный круг, совпадающий с BLAP по времени и профилю прохождения.",
                         "No complete IBT lap matched the BLAP lap time and distance profile."));
-                return new IbtLap(filename, matched, rpm >= 0, steering >= 0);
+                hasRpm = rpm >= 0;
+                hasSteering = steering >= 0;
             }
+            return new IbtLap(filename, matched, hasRpm, hasSteering, ReadElevation(filename, target));
+        }
+
+        private static TrackElevation ReadElevation(string filename, Lap target)
+        {
+            string key = TrackElevation.TrackKey(target.Track);
+            try
+            {
+                Lap recorded = IbtRecording.Read(filename);
+                if (TrackElevation.TrackKey(recorded.Track) != key) return null;
+                TrackElevation elevation = TrackElevation.FromRecordedLap(recorded);
+                if (elevation != null && elevation.Matches(target.Length)) return elevation;
+            }
+            catch (InvalidDataException) { }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+
+            try
+            {
+                TrackElevation.Import profile = TrackElevation.FromFile(filename);
+                if (profile.Key == key && profile.Profile.Matches(target.Length))
+                    return profile.Profile;
+            }
+            catch (InvalidDataException) { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return null;
         }
 
         private static Frame[] MatchLap(IbtFile file, int time, int progress, int rpm, int steering, Lap target)

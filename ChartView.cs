@@ -96,10 +96,12 @@ namespace LapDance
                     double step = data.Step;
                     int first = Math.Max(0, (int)Math.Floor(band.Start / step));
                     int last = Math.Min(data.Points.Length - 1, (int)Math.Ceiling(band.End / step));
-                    Theme.TextAt(g, Title(channel, data.A.IsRally), heading, Theme.Text, band.Plot.Left, top);
+                    Theme.TextAt(g, Title(channel, data), heading, Theme.Text, band.Plot.Left, top);
                     if (noData)
                     {
-                        string hint = data.A.IsRally ? Ui.T("Из лога NGP", "From an NGP log") : Ui.T("Из записи .ibt", "From an .ibt recording");
+                        string hint = channel == Channel.LineDifference ? Ui.T("Требуется совмещённая схема", "Needs an aligned track map") :
+                            data.A.IsRally ? Ui.T("Из лога NGP", "From an NGP log") : data.RecordedLap != null ?
+                            Ui.T("Канал отсутствует в записи", "Channel missing from the recording") : Ui.T("Из записи .ibt", "From an .ibt recording");
                         Theme.TextAt(g, hint, tickFont, Theme.Muted, band.Plot.Right - g.MeasureString(hint, tickFont).Width, top + 1);
                         using (Pen divider = new Pen(Theme.Grid)) g.DrawLine(divider, band.Plot.Left, top + height - 5, band.Plot.Right, top + height - 5);
                     }
@@ -120,7 +122,8 @@ namespace LapDance
 
         private static bool IsMissing(Channel channel, Comparison data)
         {
-            if (channel == Channel.LineDifference || channel == Channel.TimeDelta) return false;
+            if (channel == Channel.LineDifference) return data.Mixed && data.DetailedMap == null;
+            if (channel == Channel.TimeDelta) return false;
             Signal signal = (Signal)channel;
             return !data.A.Has(signal) && (data.B == null || !data.B.Has(signal));
         }
@@ -175,7 +178,7 @@ namespace LapDance
                     float y = band.Y(level);
                     g.DrawLine(grid, plot.Left, y, plot.Right, y);
                     if (plot.Height < 35 && Math.Abs(level - scaleStart) > tick * .001 && level + tick <= band.Max + tick * .001) continue;
-                    string label = Values.Number(level, tick < 1 ? 1 : 0);
+                    string label = band.Channel == Channel.Gear ? Values.Gear(level) : Values.Number(level, tick < 1 ? 1 : 0);
                     Theme.TextAt(g, label, font, Theme.Muted, plot.Left - g.MeasureString(label, font).Width - 4, y - 6);
                 }
                 g.DrawLine(axis, plot.Left, plot.Top, plot.Left, plot.Bottom);
@@ -300,7 +303,8 @@ namespace LapDance
         {
             int decimals = channel == Channel.TimeDelta || channel == Channel.LineDifference ? 2 : channel == Channel.Speed ? 1 : 0;
             g.FillRectangle(color, x, y + 4, 5, 5);
-            Theme.TextAt(g, double.IsNaN(value) ? "—" : Values.Number(value, decimals), readoutFont, Theme.Text, x + 6, y - 1);
+            string reading = channel == Channel.Gear ? Values.Gear(value) : Values.Number(value, decimals);
+            Theme.TextAt(g, reading, readoutFont, Theme.Text, x + 6, y - 1);
         }
 
         private static void DrawDot(Graphics g, Band band, float x, double value, Brush brush)
@@ -322,18 +326,21 @@ namespace LapDance
             return value;
         }
 
-        private static string Title(Channel channel, bool rally)
+        private static string Title(Channel channel, Comparison data)
         {
+            bool rally = data.A.IsRally;
             switch (channel)
             {
-                case Channel.Speed: return Ui.T("Скорость, км/ч · оценка", "Speed, km/h · estimated");
+                case Channel.Speed: return data.Mixed ? Ui.T("Скорость, км/ч · призрак: оценка", "Speed, km/h · ghost estimated") :
+                    data.A.FromIbt ? Ui.T("Скорость, км/ч", "Speed, km/h") : Ui.T("Скорость, км/ч · оценка", "Speed, km/h · estimated");
                 case Channel.Throttle: return Ui.T("Газ, %", "Throttle, %");
                 case Channel.Brake: return Ui.T("Тормоз, %", "Brake, %");
                 case Channel.Gear: return Ui.T("Передача", "Gear");
                 case Channel.Rpm: return Ui.T("Обороты двигателя, об/мин", "Engine speed, RPM");
                 case Channel.Steering: return rally ? Ui.T("Руль, %", "Steering, %") : Ui.T("Угол руля, °", "Steering wheel angle, °");
                 case Channel.Handbrake: return Ui.T("Ручник, %", "Handbrake, %");
-                case Channel.LineDifference: return Ui.T("Расхождение A − B, м", "Line difference A − B, m");
+                case Channel.LineDifference: return data.Mixed ? Ui.T("Расхождение A − B, м · оценка", "Line difference A − B, m · estimated") :
+                    Ui.T("Расхождение A − B, м", "Line difference A − B, m");
                 default: return rally ? Ui.T("Дельта A − B, с · оценка", "Time delta A − B, s · estimated") : Ui.T("Дельта A − B за круг, с", "Full lap delta A − B, s");
             }
         }

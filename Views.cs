@@ -126,6 +126,7 @@ namespace LapDance
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Width < 1 || Height < 1) return;
+            if (DrawMovingFrame(e.Graphics)) return;
             if (dirty || layer == null)
             {
                 if (layer == null || layer.Width != Width || layer.Height != Height)
@@ -161,6 +162,7 @@ namespace LapDance
         protected abstract void RenderLayer(Graphics g);
         protected abstract void RenderOverlay(Graphics g);
         protected abstract Rectangle CursorBounds();
+        protected virtual bool DrawMovingFrame(Graphics g) { return false; }
 
         protected override void Dispose(bool disposing)
         {
@@ -224,6 +226,7 @@ namespace LapDance
         {
             this.session = session;
             this.replay = replay;
+            if (replay != null) SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
             trackAt = Nearby;
             BackColor = Theme.Plot;
             Cursor = Cursors.Cross;
@@ -266,6 +269,7 @@ namespace LapDance
             if (replay == null || Following == follow) return;
             Following = follow;
             if (follow) RaceFrame(true);
+            else InvalidateLayer();
             if (FollowChanged != null) FollowChanged();
         }
 
@@ -273,8 +277,8 @@ namespace LapDance
         {
             if (!Following || Width < 2 || Height < 2) { InvalidateCursor(); return; }
             Comparison data = session.Data;
-            PointF a = RaceWorld(RouteA, replay.A.Position);
-            PointF b = replay.HasReference ? RaceWorld(RouteB, replay.B.Position) : a;
+            PointF a = session.Data.ReplayPoint(replay.A.Lap, replay.A.Position, RouteA);
+            PointF b = replay.HasReference ? session.Data.ReplayPoint(replay.B.Lap, replay.B.Position, RouteB) : a;
             PointF next = new PointF((a.X + b.X) / 2, (a.Y + b.Y) / 2);
             PointF separation = Rotate(b.X - a.X, b.Y - a.Y);
             Rectangle view = Camera;
@@ -282,9 +286,19 @@ namespace LapDance
             double target = Math.Min(max, Math.Min(view.Width * .72 / Math.Max(1, Math.Abs(separation.X)),
                 view.Height * .72 / Math.Max(1, Math.Abs(separation.Y)))) / BaseScale;
             double nextZoom = snap || target < zoom ? target : zoom + (target - zoom) * .12;
-            if (center == next && Math.Abs(nextZoom - zoom) < .00001) { InvalidateCursor(); return; }
             center = next; zoom = nextZoom;
-            InvalidateLayer();
+            Invalidate();
+        }
+
+        protected override bool DrawMovingFrame(Graphics g)
+        {
+            if (!Following) return false;
+            // Follow moves the entire map, so rebuilding and copying both cached plot layers costs a full extra blit.
+            g.Clear(Theme.Plot);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            RenderLayer(g);
+            RenderOverlay(g);
+            return true;
         }
 
         protected override void OnSizeChanged(EventArgs e)
@@ -334,7 +348,7 @@ namespace LapDance
                 y1 = Math.Min(y1, Math.Min(a.Y, b.Y));
                 y2 = Math.Max(y2, Math.Max(a.Y, b.Y));
             }
-            if (!session.HasSection && session.Data.A.HasWorld)
+            if (!session.HasSection && session.Data.A.HasWorld && !session.Data.Mixed)
             {
                 PrepareRallyPaths();
                 using (Matrix rotate = new Matrix())
@@ -403,7 +417,7 @@ namespace LapDance
         {
             if (session.Data == null)
             {
-                Theme.CenterText(g, ClientRectangle, Ui.T("Открой круг", "Open a lap"), Ui.T("Перетащи сюда файлы .blap, .olap, .rpl, .acreplay или .raf.", "Drop .blap, .olap, .rpl, .acreplay or .raf files here."));
+                Theme.CenterText(g, ClientRectangle, Ui.T("Открой круг", "Open a lap"), Ui.T("Перетащи сюда файлы .blap, .olap, .ibt, .rpl, .acreplay или .raf.", "Drop .blap, .olap, .ibt, .rpl, .acreplay or .raf files here."));
                 return;
             }
             Comparison data = session.Data;
@@ -414,7 +428,7 @@ namespace LapDance
                 using (SolidBrush ink = new SolidBrush(road)) g.FillPolygon(ink, Project(RoadSurface.Asphalt), FillMode.Winding);
             }
             else if (!linesOnly && data.DetailedMap != null && data.DetailedMap.Surface != null) DrawDiagram(g, data.DetailedMap.Surface);
-            else if (!linesOnly && !data.A.HasWorld)
+            else if (!linesOnly && !data.A.HasWorld && !data.Mixed)
                 using (Pen baseLine = Theme.TrackPen(Theme.Track, 9)) g.DrawLines(baseLine, Project(data.Center));
             if (session.HasSection)
             {
@@ -460,7 +474,7 @@ namespace LapDance
 
         private void DrawWholeRoutes(Graphics g, int opacity)
         {
-            if (!session.Data.A.HasWorld) { DrawLines(g, Project(RouteA), Project(RouteB), opacity); return; }
+            if (!session.Data.A.HasWorld || session.Data.Mixed) { DrawLines(g, Project(RouteA), Project(RouteB), opacity); return; }
             PrepareRallyPaths();
             GraphicsState state = g.Save();
             PointF origin = Screen(PointF.Empty);
@@ -526,8 +540,8 @@ namespace LapDance
             if (data == null) return;
             if (replay != null)
             {
-                DrawRaceMarker(g, RaceLocation(RouteA, replay.A.Position), Theme.Red, "A", -1);
-                if (replay.HasReference) DrawRaceMarker(g, RaceLocation(RouteB, replay.B.Position), Theme.Blue, "B", 1);
+                DrawRaceMarker(g, RaceLocation(RouteA, replay.A), Theme.Red, "A", -1);
+                if (replay.HasReference) DrawRaceMarker(g, RaceLocation(RouteB, replay.B), Theme.Blue, "B", 1);
                 return;
             }
             if (session.HasPreview)
@@ -547,8 +561,8 @@ namespace LapDance
             PointF[] routeA = RouteA, routeB = RouteB;
             if (replay != null)
             {
-                PointF a = RaceLocation(routeA, replay.A.Position);
-                PointF b = replay.HasReference ? RaceLocation(routeB, replay.B.Position) : a;
+                PointF a = RaceLocation(routeA, replay.A);
+                PointF b = replay.HasReference ? RaceLocation(routeB, replay.B) : a;
                 Rectangle markers = BoundsOf(new[] { a, b });
                 markers.Inflate(27, 29);
                 return Rectangle.Intersect(ClientRectangle, markers);
@@ -577,14 +591,9 @@ namespace LapDance
             return Math.Min(length, session.Cursor + Math.Min(78, 21 / WorldScale) * 0.87);
         }
 
-        private PointF RaceLocation(PointF[] route, Sample point)
+        private PointF RaceLocation(PointF[] route, RaceReplay.Car car)
         {
-            return Screen(RaceWorld(route, point));
-        }
-
-        private PointF RaceWorld(PointF[] route, Sample point)
-        {
-            return session.Data.A.HasWorld ? Comparison.World(point) : session.Data.MapAt(route, point.Distance);
+            return Screen(session.Data.ReplayPoint(car.Lap, car.Position, route));
         }
 
         private void DrawRaceMarker(Graphics g, PointF dot, Color color, string letter, int side)
@@ -686,9 +695,9 @@ namespace LapDance
             using (Font font = Theme.Font(8, true))
             using (SolidBrush brush = new SolidBrush(Theme.Muted))
             {
-                for (int index = 0; index < data.A.Sectors.Length; index++)
+                for (int index = 0; index < data.Sectors.Length; index++)
                 {
-                    PointF screen = Screen(data.MapAt(data.Center, data.A.Sectors[index].Start));
+                    PointF screen = Screen(data.MapAt(data.Center, data.Sectors[index].Start));
                     if (!ClientRectangle.Contains(Point.Round(screen))) continue;
                     g.FillRectangle(brush, screen.X - 2, screen.Y - 2, 4, 4);
                     string label = index == 0 ? Ui.T("Старт", "Start") : "S" + (index + 1);

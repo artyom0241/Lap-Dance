@@ -25,6 +25,8 @@ namespace LapDance
         }
 
         internal bool Has(Signal channel) { return available[(int)channel]; }
+        internal int FrameCount { get { return times.Length; } }
+        internal double TimeAt(int index) { return times[index]; }
 
         internal double At(double time, Signal channel)
         {

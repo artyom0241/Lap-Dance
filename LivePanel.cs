@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LapDance
@@ -16,8 +17,12 @@ namespace LapDance
         private readonly Timer timer = new Timer { Interval = 40 };
         private readonly Stopwatch watch = Stopwatch.StartNew();
         private readonly int[] ports = { 0, LiveSources.DefaultPort(RunFormat.Rbr), 0, LiveSources.DefaultPort(RunFormat.LiveForSpeed) };
+        private readonly Preferences preferences;
+        private readonly CueSound[] sounds = new CueSound[Enum.GetValues(typeof(CueTone)).Length];
+        private readonly List<PedalAction> due = new List<PedalAction>();
+        private readonly Queue<PendingCue> pendingCues = new Queue<PendingCue>();
         private ILiveSource source;
-        private long lastFrame, nextOpen;
+        private long lastFrame, nextOpen, soundReadyAt;
         private bool visible;
 
         internal RunFormat Game { get; private set; }
@@ -25,19 +30,43 @@ namespace LapDance
         internal LiveFrame Current { get; private set; }
         internal bool PortBusy { get; private set; }
         internal bool SourceError { get; private set; }
+        internal readonly PedalCoach Coaching = new PedalCoach();
         internal readonly Queue<HistoryPoint> History = new Queue<HistoryPoint>();
         internal long Now { get { return watch.ElapsedMilliseconds; } }
         internal int Port { get { return ports[(int)Game]; } }
         internal event Action Changed;
 
-        internal LiveSession()
+        internal LiveSession(Preferences preferences)
         {
+            this.preferences = preferences;
             timer.Tick += delegate { Poll(); };
+        }
+
+        internal CueTone Tone(PedalAction action) { return preferences.PedalSounds[(int)action]; }
+
+        internal void SetTone(PedalAction action, CueTone tone)
+        {
+            if (Tone(action) == tone) return;
+            preferences.PedalSounds[(int)action] = tone;
+            preferences.Save();
+        }
+
+        internal void UseReference(PedalReference reference)
+        {
+            Coaching.Reference = reference;
+            pendingCues.Clear();
+        }
+
+        internal void PreviewTone(PedalAction action)
+        {
+            pendingCues.Clear();
+            PlayTone(action, Now);
         }
 
         internal void Show(bool show)
         {
             visible = show;
+            if (!show) ResetCoaching();
             UpdateTimer();
         }
 
@@ -82,6 +111,7 @@ namespace LapDance
             nextOpen = 0;
             Current = null;
             History.Clear();
+            ResetCoaching();
             PortBusy = SourceError = false;
             if (Share != null) Share.Publish(LiveFrame.Waiting(Game));
         }
@@ -123,15 +153,50 @@ namespace LapDance
                 lastFrame = now;
                 History.Enqueue(new HistoryPoint(now, frame));
                 while (History.Count > 0 && now - History.Peek().Time > LiveDashboard.HistoryMs) History.Dequeue();
+                if (visible && Game == RunFormat.IRacing)
+                {
+                    if (!Coaching.Observe(frame, now, due)) pendingCues.Clear();
+                    foreach (PedalAction action in due) pendingCues.Enqueue(new PendingCue(action, now));
+                }
                 if (Share != null) Share.Publish(frame.Packet(Game));
             }
             else if (Current != null && now - lastFrame > 1200)
             {
                 Current = null;
                 History.Clear();
+                ResetCoaching();
                 if (Share != null) Share.Publish(LiveFrame.Waiting(Game));
             }
+            PlayPending(now);
             Notify();
+        }
+
+        private void PlayPending(long now)
+        {
+            if (pendingCues.Count == 0 || now < soundReadyAt) return;
+            if (now - lastFrame > 250) { pendingCues.Clear(); return; }
+            while (pendingCues.Count > 0)
+            {
+                PendingCue next = pendingCues.Dequeue();
+                if (!Coaching.Enabled(next.Action) || now - next.Time > 400) continue;
+                PlayTone(next.Action, now);
+                return;
+            }
+        }
+
+        private void PlayTone(PedalAction action, long now)
+        {
+            CueTone tone = Tone(action);
+            if (sounds[(int)tone] == null) sounds[(int)tone] = new CueSound(tone);
+            CueSound player = sounds[(int)tone];
+            player.Play();
+            soundReadyAt = now + player.Milliseconds + 15;
+        }
+
+        private void ResetCoaching()
+        {
+            Coaching.Reset();
+            pendingCues.Clear();
         }
 
         private void DropSource(long now)
@@ -153,6 +218,7 @@ namespace LapDance
         {
             timer.Dispose();
             ReleaseSource();
+            foreach (CueSound sound in sounds) if (sound != null) sound.Dispose();
             if (Share != null) Share.Dispose();
         }
 
@@ -162,10 +228,18 @@ namespace LapDance
             internal readonly LiveFrame Frame;
             internal HistoryPoint(long time, LiveFrame frame) { Time = time; Frame = frame; }
         }
+
+        private struct PendingCue
+        {
+            internal readonly PedalAction Action;
+            internal readonly long Time;
+            internal PendingCue(PedalAction action, long time) { Action = action; Time = time; }
+        }
     }
 
     internal sealed class LivePanel : UserControl
     {
+        private const int CuePanelHeight = 166;
         private readonly LiveSession session;
         private readonly Label status, guide, udpLabel, shareText;
         private readonly NumericUpDown udpPort;
@@ -173,7 +247,14 @@ namespace LapDance
         private readonly TextBox code;
         private readonly CapsuleButton shareButton;
         private readonly LiveDashboard dashboard;
+        private readonly CardPanel brakeCard;
+        private readonly RowStyle brakeRow;
+        private readonly CaptionLabel brakeFile, brakeTrack, brakeStatus;
+        private readonly CueToggle[] cueChecks = new CueToggle[3];
+        private readonly CaptionLabel[] cueCounts = new CaptionLabel[3];
+        private readonly CapsuleButton chooseBrakeFile;
         private bool selecting;
+        private PedalReference displayedReference;
         private LiveShare displayedShare;
         private string[] endpoints = new string[0];
         private string selectedEndpoint;
@@ -184,9 +265,11 @@ namespace LapDance
             Dock = DockStyle.Fill;
             BackColor = Theme.Background;
             AccessibleName = Ui.T("Прямой эфир", "Live telemetry");
-            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, Margin = Padding.Empty };
+            var rows = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 5, ColumnCount = 1, Margin = Padding.Empty };
             rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
             rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            brakeRow = new RowStyle(SizeType.Absolute, CuePanelHeight);
+            rows.RowStyles.Add(brakeRow);
             rows.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
             rows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(rows);
@@ -225,6 +308,53 @@ namespace LapDance
             guide.TextAlign = ContentAlignment.MiddleLeft;
             guide.Padding = new Padding(12, 0, 10, 3);
             rows.Controls.Add(guide, 0, 1);
+
+            brakeCard = new CardPanel(15, true, false, Theme.Background) {
+                Dock = DockStyle.Fill, BackColor = Theme.Surface,
+                ColumnCount = 1, RowCount = 2, Padding = new Padding(14, 10, 14, 10), Margin = new Padding(0, 0, 0, 5)
+            };
+            brakeCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            brakeCard.RowStyles.Add(new RowStyle(SizeType.Absolute, 53));
+            brakeCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var cueHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            cueHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            cueHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 206));
+            cueHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            cueHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 157));
+
+            brakeStatus = CueCaption("", 9, Theme.Muted);
+            var heading = CueHeaderBlock(CueCaption(Ui.T("Звуковые подсказки", "Pedal cues"), 13, Theme.Text, true), brakeStatus);
+            cueHeader.Controls.Add(heading, 0, 0);
+
+            var referenceRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            referenceRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            referenceRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 146));
+            referenceRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            chooseBrakeFile = MainForm.ActionButton(Ui.T("Открыть BLAP", "Open BLAP"), 134, glyph: Glyph.Folder, surrounding: Theme.Surface);
+            chooseBrakeFile.Anchor = AnchorStyles.Left;
+            chooseBrakeFile.AccessibleName = Ui.T("Выбрать эталон BLAP", "Choose reference BLAP");
+            chooseBrakeFile.Margin = Padding.Empty;
+            chooseBrakeFile.Click += delegate { ChooseBrakeFile(); };
+            referenceRow.Controls.Add(chooseBrakeFile, 0, 0);
+            brakeFile = CueCaption("", 10, Theme.Text, true);
+            brakeTrack = CueCaption("", 9, Theme.Muted);
+            var reference = CueHeaderBlock(brakeFile, brakeTrack);
+            reference.Margin = new Padding(0, 0, 12, 0);
+            referenceRow.Controls.Add(reference, 1, 0);
+            cueHeader.Controls.Add(referenceRow, 1, 0);
+            cueHeader.Controls.Add(BuildCueLead(), 2, 0);
+            brakeCard.Controls.Add(cueHeader, 0, 0);
+
+            var cueOptions = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Dock = DockStyle.Fill, Margin = new Padding(0, 7, 0, 0) };
+            cueOptions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            foreach (PedalAction action in Enum.GetValues(typeof(PedalAction)))
+            {
+                cueOptions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+                cueOptions.Controls.Add(BuildCueOptions(action, newMenu), (int)action, 0);
+            }
+            brakeCard.Controls.Add(cueOptions, 0, 1);
+            rows.Controls.Add(brakeCard, 0, 2);
 
             var connection = new CardPanel(15, true, false) { Dock = DockStyle.Fill, BackColor = Theme.Surface,
                 ColumnCount = 2, RowCount = 2, Padding = new Padding(13, 6, 12, 7), Margin = new Padding(0, 0, 0, 5) };
@@ -271,10 +401,10 @@ namespace LapDance
             };
             connection.Controls.Add(shareButton, 1, 0);
             connection.SetRowSpan(shareButton, 2);
-            rows.Controls.Add(connection, 0, 2);
+            rows.Controls.Add(connection, 0, 3);
 
             dashboard = new LiveDashboard(session) { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            rows.Controls.Add(dashboard, 0, 3);
+            rows.Controls.Add(dashboard, 0, 4);
             udpPort.ValueChanged += delegate { if (!selecting) { session.SetPort((int)udpPort.Value); ShowSetup(); } };
             session.Changed += RefreshLive;
             ShowSetup();
@@ -290,6 +420,9 @@ namespace LapDance
         private void ShowSetup()
         {
             games.Text = LiveSources.Name(session.Game) + " ▾";
+            bool iracing = session.Game == RunFormat.IRacing;
+            brakeCard.Visible = iracing;
+            brakeRow.Height = iracing ? CuePanelHeight : 0;
             bool usesUdp = LiveSources.DefaultPort(session.Game) != 0;
             udpPort.Visible = udpLabel.Visible = usesUdp;
             selecting = true;
@@ -321,6 +454,7 @@ namespace LapDance
                 receiving ? Ui.T("Получаем данные", "Receiving telemetry") : Ui.T("Ожидаем симулятор", "Waiting for simulator");
             if (status.Text != state) status.Text = state;
             status.ForeColor = receiving ? Theme.Accent : Theme.Muted;
+            if (session.Game == RunFormat.IRacing) RefreshBrakeStatus();
             LiveShare share = session.Share;
             string details = share == null ? Ui.T("Откройте «Эфир» в Lap Dance на Android и подключитесь к этому ПК.",
                 "Open Live in Lap Dance on Android to connect to this PC.") :
@@ -337,6 +471,216 @@ namespace LapDance
                     Ui.T("Остановить", "Stop sharing");
             }
             dashboard.Invalidate();
+        }
+
+        private async void ChooseBrakeFile()
+        {
+            string path;
+            using (var dialog = new OpenFileDialog {
+                Filter = Ui.T("Эталонный круг iRacing", "iRacing reference lap") + " (*.blap)|*.blap",
+                Title = Ui.T("Выберите эталон для звуковых подсказок", "Choose a reference for pedal cues"),
+                CheckFileExists = true, RestoreDirectory = true,
+                InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iRacing", "lapfiles")
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                path = dialog.FileName;
+            }
+            chooseBrakeFile.Enabled = false;
+            try
+            {
+                PedalReference reference = await Task.Run(() => PedalReference.Read(path));
+                if (IsDisposed) return;
+                session.UseReference(reference);
+                RefreshBrakeStatus();
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is InvalidDataException || error is UnauthorizedAccessException)) throw;
+                if (!IsDisposed) MessageBox.Show(this, error.Message,
+                    Ui.T("Не удалось открыть эталон", "Couldn't open the reference"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally { if (!IsDisposed) chooseBrakeFile.Enabled = true; }
+        }
+
+        private void RefreshBrakeStatus()
+        {
+            PedalReference reference = session.Coaching.Reference;
+            bool referenceChanged = !ReferenceEquals(displayedReference, reference);
+            displayedReference = reference;
+            bool any = false;
+            for (int i = 0; i < cueChecks.Length; i++)
+            {
+                PedalAction action = (PedalAction)i;
+                int count = reference == null ? 0 : reference.Count(action);
+                if (referenceChanged)
+                {
+                    cueChecks[i].Enabled = count > 0;
+                    cueCounts[i].Visible = reference != null;
+                    cueCounts[i].Text = count.ToString(Ui.Culture);
+                    cueCounts[i].AccessibleDescription = cueCounts[i].Text;
+                    cueCounts[i].ForeColor = count > 0 ? CueColor(action) : Theme.Muted;
+                }
+                any |= count > 0 && session.Coaching.Enabled(action);
+            }
+            string name = reference == null ? Ui.T("Эталон не выбран", "No reference selected") : reference.FileName;
+            if (brakeFile.Text != name) brakeFile.Text = name;
+            string track = reference == null ? Ui.T("BLAP той же конфигурации", "BLAP for the current layout") : reference.Title;
+            if (brakeTrack.Text != track) brakeTrack.Text = track;
+
+            string message = Ui.T("Сигналы выключены", "Cues off");
+            Color ink = Theme.Muted;
+            if (any)
+            {
+                LiveFrame current = session.Current;
+                if (current == null) message = Ui.T("Ожидаем iRacing", "Waiting for iRacing");
+                else if (current.Position.Layout == null || double.IsNaN(current.Position.Fraction))
+                    message = Ui.T("Ожидаем данные о трассе", "Waiting for track position");
+                else if (!reference.Matches(current.Position))
+                {
+                    message = Ui.T("Конфигурация не совпадает", "Track layout mismatch");
+                    ink = Theme.Red;
+                }
+                else if (!current.Position.OnCourse) message = Ui.T("Ожидаем выезда на трассу", "Waiting to leave the pits");
+                else
+                {
+                    message = Ui.T("Сигналы готовы", "Cues ready");
+                    ink = Theme.Accent;
+                }
+            }
+            if (brakeStatus.Text != message) brakeStatus.Text = message;
+            if (brakeStatus.ForeColor != ink) brakeStatus.ForeColor = ink;
+        }
+
+        private static Color CueColor(PedalAction action)
+        {
+            if (action == PedalAction.BrakeOn) return Theme.Red;
+            if (action == PedalAction.BrakeOff) return Theme.Blue;
+            return Theme.IsLight ? Color.FromArgb(35, 122, 65) : Color.FromArgb(111, 219, 145);
+        }
+
+        private static string CueLabel(PedalAction action)
+        {
+            return action == PedalAction.BrakeOn ? Ui.T("Начало торможения", "Brake onset") :
+                action == PedalAction.BrakeOff ? Ui.T("Отпускание тормоза", "Brake release") : Ui.T("Открытие газа", "Throttle onset");
+        }
+
+        private Control BuildCueOptions(PedalAction action, Func<ContextMenuStrip> newMenu)
+        {
+            string title = CueLabel(action);
+            Color accent = CueColor(action);
+            Color surface = Theme.Mix(Theme.Surface, Theme.Plot, .48);
+            var options = new CardPanel(11, true, false, Theme.Surface) {
+                ColumnCount = 3, RowCount = 2, Dock = DockStyle.Fill, BackColor = surface,
+                Margin = action == PedalAction.ThrottleOn ? Padding.Empty : new Padding(0, 0, 9, 0), Padding = new Padding(10, 5, 9, 6)
+            };
+            options.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            options.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 39));
+            options.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+            options.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            options.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var heading = CueCaption(title, 10.5f, Theme.Text, true);
+            options.Controls.Add(heading, 0, 0);
+
+            var count = new CaptionLabel {
+                Font = Theme.Font(9, true), Chip = Theme.Mix(surface, accent, Theme.IsLight ? .12 : .17), ForeColor = accent,
+                TextAlign = ContentAlignment.MiddleCenter, Width = 31, Height = 20, Anchor = AnchorStyles.Left,
+                Margin = Padding.Empty, Visible = false
+            };
+            count.AccessibleName = Ui.T("Точек в эталоне", "Cue points in reference") + " · " + title;
+            cueCounts[(int)action] = count;
+            options.Controls.Add(count, 1, 0);
+
+            var checkbox = new CueToggle(accent) {
+                AccessibleName = title, BackColor = surface, Checked = session.Coaching.Enabled(action), Enabled = false
+            };
+            cueChecks[(int)action] = checkbox;
+            checkbox.CheckedChanged += delegate {
+                session.Coaching.SetEnabled(action, checkbox.Checked);
+                heading.ForeColor = checkbox.Checked && checkbox.Enabled ? accent : Theme.Text;
+                RefreshBrakeStatus();
+            };
+            checkbox.EnabledChanged += delegate { heading.ForeColor = checkbox.Checked && checkbox.Enabled ? accent : Theme.Text; };
+            options.Controls.Add(checkbox, 2, 0);
+
+            var soundsRow = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, MaximumSize = new Size(315, 0)
+            };
+            soundsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            soundsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+            soundsRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var sound = MainForm.ActionButton(CueSound.Name(session.Tone(action)) + " ▾", 117, glyph: Glyph.Sound, surrounding: surface);
+            sound.Dock = DockStyle.Fill;
+            sound.Margin = Padding.Empty;
+            sound.AccessibleName = Ui.T("Выбор звука", "Choose sound") + " · " + title;
+            sound.Click += delegate {
+                ContextMenuStrip menu = newMenu();
+                foreach (CueTone tone in Enum.GetValues(typeof(CueTone)))
+                    menu.Items.Add(MainForm.MenuItem(CueSound.Name(tone), tone == session.Tone(action), true, () => {
+                        session.SetTone(action, tone);
+                        sound.Text = CueSound.Name(tone) + " ▾";
+                    }));
+                menu.Show(sound, 0, sound.Height);
+            };
+            soundsRow.Controls.Add(sound, 0, 0);
+            var sample = MainForm.ActionButton(Ui.T("Слушать", "Preview"), 94, glyph: Glyph.Play, surrounding: surface);
+            sample.Dock = DockStyle.Fill;
+            sample.Margin = new Padding(6, 0, 0, 0);
+            sample.AccessibleName = Ui.T("Прослушать звук", "Preview sound") + " · " + title;
+            sample.Click += delegate { session.PreviewTone(action); };
+            soundsRow.Controls.Add(sample, 1, 0);
+            options.Controls.Add(soundsRow, 0, 1);
+            options.SetColumnSpan(soundsRow, 3);
+            return options;
+        }
+
+        private Control BuildCueLead()
+        {
+            var stepper = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Width = 146, Height = 27,
+                Anchor = AnchorStyles.Left, Margin = Padding.Empty };
+            stepper.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 31));
+            stepper.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            stepper.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 31));
+            stepper.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var value = new CueLeadField((decimal)session.Coaching.Lead) {
+                Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(5, 0, 5, 0), Font = Theme.Font(10, true),
+                BackColor = Theme.Surface, ForeColor = Theme.Text,
+                AccessibleName = Ui.T("Опережение сигналов в секундах", "Cue lead time in seconds")
+            };
+            value.ValueChanged += delegate { session.Coaching.Lead = (double)value.Value; };
+            var minus = MainForm.ActionButton("−", 31, surrounding: Theme.Surface);
+            minus.AccessibleName = Ui.T("Уменьшить опережение", "Reduce lead time");
+            minus.Dock = DockStyle.Fill;
+            minus.Margin = Padding.Empty;
+            minus.Click += delegate { value.Step(-1); };
+            var plus = MainForm.ActionButton("+", 31, surrounding: Theme.Surface);
+            plus.AccessibleName = Ui.T("Увеличить опережение", "Increase lead time");
+            plus.Dock = DockStyle.Fill;
+            plus.Margin = Padding.Empty;
+            plus.Click += delegate { value.Step(1); };
+            stepper.Controls.Add(minus, 0, 0);
+            stepper.Controls.Add(value, 1, 0);
+            stepper.Controls.Add(plus, 2, 0);
+            return CueHeaderBlock(CueCaption(Ui.T("Опережение, с", "Lead time, s"), 9, Theme.Muted, true), stepper);
+        }
+
+        private static TableLayoutPanel CueHeaderBlock(Control title, Control detail)
+        {
+            var block = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            block.Controls.Add(title, 0, 0);
+            block.Controls.Add(detail, 0, 1);
+            return block;
+        }
+
+        private static CaptionLabel CueCaption(string text, float size, Color color, bool bold = false)
+        {
+            return new CaptionLabel {
+                Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty,
+                Font = Theme.Font(size, bold), ForeColor = color, AutoEllipsis = true
+            };
         }
 
         private static Label LabelFor(string text, Color color)
@@ -362,6 +706,178 @@ namespace LapDance
         {
             if (disposing) session.Changed -= RefreshLive;
             base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class CueToggle : Control
+    {
+        private readonly Color accent;
+        private bool isChecked;
+        private Keys pressedKey;
+        internal event EventHandler CheckedChanged;
+
+        internal bool Checked
+        {
+            get { return isChecked; }
+            set
+            {
+                if (isChecked == value) return;
+                isChecked = value;
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            }
+        }
+
+        internal CueToggle(Color accent)
+        {
+            this.accent = accent;
+            Size = new Size(43, 25);
+            Anchor = AnchorStyles.Right;
+            Margin = Padding.Empty;
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.StandardClick |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.Opaque, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            if (Width < 12 || Height < 12) return;
+            bool active = Checked && Enabled;
+            bool hot = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
+            Color fill = active ? accent : Theme.Mix(BackColor, Theme.Text, hot ? .25 : .15);
+            if (!Enabled) fill = Theme.Mix(BackColor, Theme.Text, .08);
+            Color outline = Focused && ShowFocusCues ? Theme.Accent : active ? accent : Theme.Border;
+            RectangleF track = new RectangleF(2, 3, Width - 4, Height - 6);
+            float knob = track.Height - 6;
+            float x = active ? track.Right - knob - 3 : track.Left + 3;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath shape = Chrome.Rounded(track, track.Height / 2))
+            using (var brush = new SolidBrush(fill))
+            using (var border = new Pen(outline))
+            using (var thumb = new SolidBrush(active ? BackColor : Enabled ? Theme.Text : Theme.Muted))
+            {
+                e.Graphics.FillPath(brush, shape);
+                e.Graphics.DrawPath(border, shape);
+                e.Graphics.FillEllipse(thumb, x, track.Top + 3, knob, knob);
+            }
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            if (!Enabled) return;
+            Checked = !Checked;
+            base.OnClick(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) Focus();
+            base.OnMouseDown(e);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            return keyData == Keys.Space || keyData == Keys.Enter || base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyData == Keys.Space || e.KeyData == Keys.Enter)
+            {
+                pressedKey = e.KeyCode;
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            if (e.KeyChar == ' ' || e.KeyChar == '\r') e.Handled = true;
+            base.OnKeyPress(e);
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            if (pressedKey != Keys.None && e.KeyCode == pressedKey)
+            {
+                pressedKey = Keys.None;
+                e.Handled = true;
+                OnClick(EventArgs.Empty);
+            }
+            base.OnKeyUp(e);
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() { return new ToggleAccessibility(this); }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { pressedKey = Keys.None; base.OnLostFocus(e); Invalidate(); }
+
+        private sealed class ToggleAccessibility : ControlAccessibleObject
+        {
+            private readonly CueToggle toggle;
+
+            internal ToggleAccessibility(CueToggle toggle) : base(toggle) { this.toggle = toggle; }
+            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+            public override AccessibleStates State { get { return base.State | (toggle.Checked ? AccessibleStates.Checked : 0); } }
+            public override string DefaultAction { get { return Ui.T("Переключить", "Toggle"); } }
+            public override void DoDefaultAction() { toggle.OnClick(EventArgs.Empty); }
+        }
+    }
+
+    internal sealed class CueLeadField : TextBox
+    {
+        private decimal value;
+        internal event EventHandler ValueChanged;
+        internal decimal Value { get { return value; } }
+
+        internal CueLeadField(decimal initialValue)
+        {
+            BorderStyle = BorderStyle.None;
+            TextAlign = HorizontalAlignment.Center;
+            SetValue(initialValue);
+        }
+
+        internal void Step(int direction)
+        {
+            Commit();
+            SetValue(value + direction * .05m);
+        }
+
+        internal void Commit()
+        {
+            decimal parsed;
+            const NumberStyles style = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+            string input = Text.Trim().Replace(',', '.');
+            SetValue(decimal.TryParse(input, style, CultureInfo.InvariantCulture, out parsed) ? parsed : value);
+        }
+
+        private void SetValue(decimal candidate)
+        {
+            decimal next = Math.Round(Math.Min(1.5m, Math.Max(0, candidate)), 2);
+            bool changed = value != next;
+            value = next;
+            Text = value.ToString("0.00", Ui.Culture);
+            if (changed && ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+        }
+
+        protected override void OnLeave(EventArgs e) { Commit(); base.OnLeave(e); }
+
+        protected override bool IsInputKey(Keys keyData) { return keyData == Keys.Enter || base.IsInputKey(keyData); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyData == Keys.Enter) { Commit(); e.SuppressKeyPress = true; }
+            if (e.KeyData == Keys.Up || e.KeyData == Keys.Down)
+            {
+                Step(e.KeyCode == Keys.Up ? 1 : -1);
+                e.SuppressKeyPress = true;
+            }
+            base.OnKeyDown(e);
         }
     }
 

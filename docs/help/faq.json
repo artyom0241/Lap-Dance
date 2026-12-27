@@ -24,8 +24,12 @@
         "body": ["Оптимальный круг может быть собран из секторов разных заездов. Его можно открыть и проиграть, но привязка RPM и руля требует записанного .blap и .ibt с того же круга.", "An optimal lap can combine sectors from different laps. You can open and replay it. Matching RPM and steering requires a recorded .blap and its corresponding .ibt."]
       },
       {
-        "title": [".ibt · Обороты, руль и рельеф", ".ibt · RPM, steering and elevation"],
-        "body": ["В меню «Данные IBT» прикрепите .ibt к соответствующему .blap, чтобы посмотреть обороты двигателя и угол руля. На Windows для рельефа подойдёт любой чистый полный круг той же конфигурации. Выберите «Карта-схема → Импорт рельефа из .ibt» или нажмите «Рельеф» на вкладке «Гонка». Профиль сохранится локально для следующих повторов.", "Use IBT data to attach a matching .ibt to a .blap for RPM and steering angle. On Windows, any clean complete lap of the same layout can supply elevation. Use Track diagram → Import elevation from .ibt or the Elevation button in Race. The profile is saved locally for future replays."]
+        "title": [".ibt · Запись телеметрии", ".ibt · Telemetry recording"],
+        "body": ["На Windows выберите .ibt через «Открыть», чтобы посмотреть самый быстрый полный круг с GPS-траекторией и повтором в 2D или 3D. Для сравнения добавьте второй .ibt либо призрак .blap или .olap с той же конфигурации. Приложение совмещает их по дистанции и оценивает поперечное расхождение по схеме. Чтобы добавить обороты и руль к самому призраку .blap, прикрепите запись именно этого круга через «Доп. IBT» на Windows или «Данные IBT» на Android.", "On Windows, select an .ibt in Open to view the fastest complete lap with its GPS line and 2D or 3D replay. Compare it with another .ibt or a .blap or .olap ghost from the same layout. Lap Dance aligns them by lap distance and estimates lateral separation from the diagram. To add RPM and steering to the .blap ghost itself, attach the recording of that same lap using IBT add-on on Windows or IBT data on Android."]
+      },
+      {
+        "title": ["Профиль высот из .ibt", "Elevation profile from .ibt"],
+        "body": ["Откройте на Windows .ibt с высотами через «Открыть» или прикрепите его к своему призраку. Рельеф применится в 3D автоматически и будет доступен при следующих открытиях этой конфигурации. Чтобы подставить профиль из другой записи, воспользуйтесь кнопкой «Рельеф» на вкладке «Гонка».", "On Windows, open an .ibt with elevation or attach it to a matching ghost. The 3D view uses its elevation automatically and saves a profile for the layout. To use a profile from another recording, select Elevation in Race."]
       },
       {
         "title": ["Как записать .ibt", "How to record an .ibt"],
@@ -72,11 +76,11 @@
     "cards": [
       {
         "title": ["Вкладка «Гонка»", "Race tab"],
-        "body": ["Нажмите «Старт» для повтора одного или двух кругов. Перейдите к нужному моменту на таймлайне и при необходимости измените скорость воспроизведения отдельной кнопкой. Слежение держит машины в кадре, а панели показывают инпуты из загруженных записей.", "Press Play to replay one or two laps. Scrub the timeline to revisit a moment and use the speed button to change playback rate. Follow keeps the cars in view and the panels show inputs from the loaded recordings."]
+        "body": ["Нажмите «Старт» для повтора одного или двух кругов. Перейдите к нужному моменту на таймлайне, воспользуйтесь кнопками перемотки на 1 или 5 секунд либо выберите скорость от 0,25× до 4× в отдельном меню. На клавиатуре нажмите пробел для старта или паузы, ← / → для перемотки на 1 секунду, ↓ / ↑ или Shift + ← / → для перемотки на 5 секунд, Home / End для перехода к началу или концу. Слежение держит машины в кадре, а панели показывают инпуты из загруженных записей.", "Press Play to replay one or two laps. Scrub the timeline, skip by 1 or 5 seconds, or choose a rate between 0.25× and 4× in the speed menu. Use Space for play/pause, ← / → to skip 1 second, ↓ / ↑ or Shift + ← / → to skip 5 seconds, and Home / End to jump to the start or finish. Follow keeps the cars in view and the panels show inputs from the loaded recordings."]
       },
       {
         "title": ["3D и высота полотна", "3D and track elevation"],
-        "body": ["Если открыта поддерживаемая карта iRacing, нажмите «3D» на вкладке «Гонка» в версии для Windows. Импортированный профиль поднимает и опускает полотно и обе машины по дистанции. Он передаёт продольный рельеф. Поперечный профиль, поребрики и окружение остаются условными.", "On Windows, select 3D in Race for a supported iRacing map. An imported elevation profile raises and lowers the road and both cars by distance. It represents the longitudinal grade. Banking, curbs and scenery are schematic."]
+        "body": ["На Windows нажмите «3D» на вкладке «Гонка», если открыта поддерживаемая карта iRacing или запись .ibt. Для самостоятельного .ibt приложение берёт траекторию и рельеф из записи и совмещает их со схемой iRacing, если геометрия совпадает. Если подходящей схемы нет, доступна объёмная GPS-траектория. Профиль высот передаёт продольный рельеф трассы.", "On Windows, select 3D in Race for a supported iRacing map or an .ibt recording. A standalone IBT provides the route and elevation, and Lap Dance aligns them with the official map when the shapes match. Without a matching diagram, you can still view the 3D GPS line. The elevation profile represents the track's longitudinal grade."]
       }
     ]
   },
@@ -86,6 +90,10 @@
       {
         "title": ["Запуск на компьютере", "Start on the PC"],
         "body": ["Откройте вкладку «Эфир» на Windows, выберите симулятор и начните заезд. iRacing и первая Assetto Corsa подключаются автоматически. Панель показывает скорость, обороты, передачу и график педалей за последние восемь секунд. Руль отображается, если симулятор передаёт его положение.", "Open Live on Windows, select the simulator and start driving. iRacing and the original Assetto Corsa connect automatically. The dashboard shows speed, RPM, gear and eight seconds of pedal history. Steering is shown when the simulator provides it."]
+      },
+      {
+        "title": ["Звуковые подсказки в iRacing", "iRacing pedal cues"],
+        "body": ["На Windows откройте «Эфир» и выберите iRacing. Загрузите эталонный BLAP той же конфигурации и отметьте нужные сигналы для начала торможения, отпускания тормоза и открытия газа. Выберите звук для каждого события и прослушайте его кнопкой воспроизведения. Опережение действует на все сигналы. При значении 0 они звучат в точках эталона. Оставьте вкладку «Эфир» открытой во время заезда.", "On Windows, open Live and select iRacing. Choose a reference BLAP for the same layout and enable any of the brake onset, brake release, or throttle onset cues. Choose a sound for each and use the play button to preview it. Lead time applies to all cues. Set it to zero for cues at the reference pedal points. Keep Live open while driving."]
       },
       {
         "title": ["Настройка Live for Speed и RSF", "Set up Live for Speed and RSF"],

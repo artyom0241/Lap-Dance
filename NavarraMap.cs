@@ -29,25 +29,130 @@ namespace LapDance
 
         internal static TrackMap ForLap(Lap lap)
         {
-            if (lap.HasWorld) return null;
-            return CalibratedNavarra(lap) ?? OfficialTrackMaps.ForLap(lap);
+            if (lap.HasWorld && !lap.FromIbt) return null;
+            TrackMap source = CalibratedNavarra(lap) ?? OfficialTrackMaps.ForLap(lap);
+            return lap.FromIbt && source != null ? source.AlignWithRecording(lap) : source;
+        }
+
+        internal static TrackMap ForMixedPair(Lap ghost, Lap recording)
+        {
+            TrackMap source = ForLap(ghost);
+            return (source == null ? null : source.AlignWithRecording(recording)) ?? ForLap(recording);
         }
 
         private static TrackMap CalibratedNavarra(Lap lap)
         {
             // Match the sector grid as well as the layout name. A future rescan
             // can otherwise silently reuse a map aligned to an older layout.
-            if (!string.Equals(lap.Track.Replace('/', '\\'), Code, StringComparison.OrdinalIgnoreCase) || lap.Sectors.Length != 4)
+            if (!string.Equals(lap.Track.Replace('/', '\\'), Code, StringComparison.OrdinalIgnoreCase))
                 return null;
             double[] sectorEnds = { 1049.0703125, 2209.35009765625, 2858.373046875, 3887.38671875 };
+            if (lap.FromIbt) return Math.Abs(lap.Length - sectorEnds[3]) <= .75 ? Navarra.Value : null;
+            if (lap.Sectors.Length != sectorEnds.Length) return null;
             for (int i = 0; i < sectorEnds.Length; i++)
                 if (Math.Abs(lap.Sectors[i].End - sectorEnds[i]) > 0.75) return null;
             return Navarra.Value;
         }
 
+        private TrackMap AlignWithRecording(Lap lap)
+        {
+            int count = axis.Length;
+            bool closed = OfficialTrackMaps.IsClosed(lap.Track);
+            int unique = closed ? count - 1 : count;
+            var measured = new PointF[count];
+            double sx = 0, sy = 0, dx = 0, dy = 0;
+            for (int i = 0; i < count; i++)
+            {
+                measured[i] = Comparison.World(lap.At(lap.Length * i / (count - 1)));
+                if (i == unique) continue;
+                sx += axis[i].X; sy += axis[i].Y;
+                dx += measured[i].X; dy += measured[i].Y;
+            }
+            sx /= unique; sy /= unique; dx /= unique; dy /= unique;
+            double dot = 0, cross = 0, area = 0;
+            for (int i = 0; i < unique; i++)
+            {
+                double x = axis[i].X - sx, y = axis[i].Y - sy;
+                double u = measured[i].X - dx, v = measured[i].Y - dy;
+                dot += x * u + y * v;
+                cross += x * v - y * u;
+                area += x * x + y * y;
+            }
+            if (area <= 0) return null;
+            double a = dot / area, b = cross / area;
+            double scale = Math.Sqrt(a * a + b * b);
+            if (!(scale >= .85 && scale <= 1.15)) return null;
+            Func<PointF, PointF> transform = point => new PointF(
+                (float)(dx + a * (point.X - sx) - b * (point.Y - sy)),
+                (float)(dy + b * (point.X - sx) + a * (point.Y - sy)));
+
+            var delta = new PointF[unique];
+            double error = 0;
+            for (int i = 0; i < unique; i++)
+            {
+                PointF point = transform(axis[i]);
+                float x = measured[i].X - point.X, y = measured[i].Y - point.Y;
+                delta[i] = new PointF(x, y);
+                error += (double)x * x + (double)y * y;
+            }
+            // Leave the recorded paths in GPS space. Register the schematic only when it resembles the complete route.
+            if (!(Math.Sqrt(error / unique) <= Math.Min(50, Math.Max(14, lap.Length * .012)))) return null;
+
+            var alignedAxis = new PointF[count];
+            var left = new PointF[count];
+            var right = new PointF[count];
+            var alignedNormals = new PointF[count];
+            var correction = new PointF[count];
+            int radius = Math.Max(1, (int)Math.Round(55 * (count - 1) / lap.Length));
+            for (int i = 0; i < count; i++)
+            {
+                double x = 0, y = 0, weights = 0;
+                for (int offset = -radius; offset <= radius; offset++)
+                {
+                    int index = closed ? (i + offset + unique) % unique : Math.Max(0, Math.Min(unique - 1, i + offset));
+                    int weight = radius + 1 - Math.Abs(offset);
+                    x += delta[index].X * weight; y += delta[index].Y * weight; weights += weight;
+                }
+                correction[i] = new PointF((float)(.88 * x / weights), (float)(.88 * y / weights));
+                alignedAxis[i] = Add(transform(axis[i]), correction[i]);
+                left[i] = Add(transform(Surface.Left[i]), correction[i]);
+                right[i] = Add(transform(Surface.Right[i]), correction[i]);
+                PointF normal = normals[i];
+                alignedNormals[i] = new PointF((float)((a * normal.X - b * normal.Y) / scale),
+                    (float)((b * normal.X + a * normal.Y) / scale));
+            }
+            TrackDiagram diagram = null;
+            if (Diagram != null)
+            {
+                var labels = new PointF[Diagram.TurnLabels.Length];
+                for (int i = 0; i < labels.Length; i++)
+                {
+                    PointF anchor = Diagram.TurnLabels[i];
+                    int nearest = 0;
+                    double closest = double.PositiveInfinity;
+                    for (int j = 0; j < unique; j++)
+                    {
+                        double x = anchor.X - axis[j].X, y = anchor.Y - axis[j].Y;
+                        double distance = x * x + y * y;
+                        if (distance < closest) { closest = distance; nearest = j; }
+                    }
+                    labels[i] = Add(transform(anchor), correction[nearest]);
+                }
+                diagram = new TrackDiagram(labels);
+            }
+            return new TrackMap(lap.Length, alignedAxis, alignedNormals, TrackSurface.FromEdges(left, right), diagram, Title);
+        }
+
+        private static PointF Add(PointF a, PointF b) { return new PointF(a.X + b.X, a.Y + b.Y); }
+
         internal void At(double distance, out PointF center, out PointF left)
         {
-            double index = Values.Clamp(distance / length, 0, 1) * (axis.Length - 1);
+            AtFraction(distance / length, out center, out left);
+        }
+
+        internal void AtFraction(double fraction, out PointF center, out PointF left)
+        {
+            double index = Values.Clamp(fraction, 0, 1) * (axis.Length - 1);
             int a = (int)Math.Floor(index), b = Math.Min(a + 1, axis.Length - 1);
             float t = (float)(index - a);
             center = Interpolate(axis[a], axis[b], t);

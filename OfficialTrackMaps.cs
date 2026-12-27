@@ -113,8 +113,9 @@ namespace LapDance
             {
                 double station = lap.Length * (i + .5) / measured.Length;
                 double before = Math.Max(0, station - 6), after = Math.Min(lap.Length, station + 6);
-                double slope = (lap.At(after).Lateral - lap.At(before).Lateral) / (after - before);
-                measured[i] = -lap.At(station).Yaw + Math.Atan(slope);
+                Sample first = lap.At(before), last = lap.At(after);
+                measured[i] = lap.FromIbt ? Math.Atan2(last.Y - first.Y, last.X - first.X) :
+                    -lap.At(station).Yaw + Math.Atan((last.Lateral - first.Lateral) / (after - before));
             }
 
             double span = 0;

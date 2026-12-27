@@ -34,6 +34,33 @@ namespace LapDance
 
         internal bool Matches(double length) { return Math.Abs(Length - length) <= Math.Max(10, length * .003); }
 
+        internal static TrackElevation FromRecordedLap(Lap lap)
+        {
+            if (!lap.FromIbt) return null;
+            var values = new float[Samples];
+            int first = -1, last = -1, valid = 0;
+            for (int i = 0; i < values.Length; i++)
+            {
+                double height = lap.At(lap.Length * i / (values.Length - 1)).Z;
+                if (!(Math.Abs(height) < 16000)) continue;
+                valid++;
+                values[i] = (float)height;
+                if (first < 0) first = i;
+                if (last >= 0)
+                    for (int j = last + 1; j < i; j++)
+                        values[j] = values[last] + (values[i] - values[last]) * (j - last) / (i - last);
+                last = i;
+            }
+            if (valid < values.Length * .95 || first == last) return null;
+            for (int i = 0; i < first; i++) values[i] = values[first];
+            for (int i = last + 1; i < values.Length; i++) values[i] = values[last];
+            float datum = values[0];
+            float finishOffset = values[values.Length - 1] - datum;
+            if (Math.Abs(finishOffset) > 5 || !OfficialTrackMaps.IsClosed(lap.Track)) finishOffset = 0;
+            for (int i = 0; i < values.Length; i++) values[i] -= datum + finishOffset * i / (values.Length - 1);
+            return new TrackElevation(lap.Length, values);
+        }
+
         internal static string TrackKey(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
@@ -233,13 +260,13 @@ namespace LapDance
             laps.Add(new TrackElevation(reference, smoothed));
         }
 
-        private static string Field(Dictionary<string, string> info, string key)
+        internal static string Field(Dictionary<string, string> info, string key)
         {
             string value;
             return info.TryGetValue(key, out value) ? value : "";
         }
 
-        private static double NominalLength(Dictionary<string, string> info)
+        internal static double NominalLength(Dictionary<string, string> info)
         {
             string[] parts = Field(info, "TrackLength").Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             double distance;
@@ -272,7 +299,7 @@ namespace LapDance
         internal TrackElevation Load(Lap lap)
         {
             string key = TrackElevation.TrackKey(lap.Track);
-            if (lap.HasWorld || key == null) return null;
+            if (lap.Format != RunFormat.IRacing || key == null) return null;
             try
             {
                 using (var input = new FileStream(FileFor(key), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
@@ -288,25 +315,38 @@ namespace LapDance
 
         internal void Save(TrackElevation.Import import)
         {
-            string path = FileFor(import.Key);
+            lock (writeLock) WriteProfile(FileFor(import.Key), import.Profile.Write);
+        }
+
+        internal void Remember(Lap lap, TrackElevation elevation)
+        {
+            string key = TrackElevation.TrackKey(lap.Track);
+            if (key == null || elevation == null) return;
             lock (writeLock)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
-                    using (var file = new BinaryWriter(output))
-                        import.Profile.Write(file);
-                    if (File.Exists(path)) File.Replace(temporary, path, null);
-                    else File.Move(temporary, path);
-                }
-                finally
-                {
-                    try { File.Delete(temporary); }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                }
+                if (Load(lap) != null) return;
+                try { WriteProfile(FileFor(key), elevation.Write); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private static void WriteProfile(string path, Action<BinaryWriter> write)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                using (var file = new BinaryWriter(output)) write(file);
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            finally
+            {
+                try { File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
     }

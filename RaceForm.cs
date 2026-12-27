@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -8,7 +9,7 @@ namespace LapDance
 {
     internal sealed class RacePanel : UserControl
     {
-        private static readonly double[] Rates = { .5, 1, 2, 4 };
+        private static readonly double[] Rates = { .25, .5, .75, 1, 1.25, 1.5, 2, 4 };
         private readonly Session session;
         private readonly RaceReplay replay;
         private readonly MapView map;
@@ -21,19 +22,24 @@ namespace LapDance
         private bool view3D;
         private readonly RaceHud hudA, hudB;
         private readonly Timer timer = new Timer { Interval = 16 };
+        private readonly Stopwatch frameClock = Stopwatch.StartNew();
         private readonly TrackBar timeline;
-        private readonly Label timing;
+        private readonly RaceClock timing;
+        private readonly string totalTime;
         private readonly CapsuleButton play, follow;
         private readonly Button rate;
-        private int speed = 1, previousTenth = -1;
+        private readonly ToolTip playerTips = new ToolTip();
+        private ContextMenuStrip speedMenu;
+        private int previousTenth = -1;
+        private long lastHud;
         private bool scrubbing, resume;
 
         internal RacePanel(Comparison data, TrackMode mode, RacePanel previous, TrackElevation elevation = null, Action importElevation = null)
         {
             session = new Session(this);
             replay = previous == null ? new RaceReplay(data) : previous.replay;
+            totalTime = RaceTime((int)Math.Round(replay.Duration * 10));
             this.elevation = elevation;
-            speed = Array.IndexOf(Rates, replay.Rate);
             Dock = DockStyle.Fill;
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
@@ -47,7 +53,7 @@ namespace LapDance
 
             TableLayoutPanel header = Grid(2, 1, Theme.Surface);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            bool has3D = data.DetailedMap != null && data.DetailedMap.Surface != null;
+            bool has3D = data.RecordedLap != null || (data.DetailedMap != null && data.DetailedMap.Surface != null);
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, has3D ? (importElevation == null ? 326 : 444) : 249));
             Label title = LabelFor(replay.HasReference ? Ui.T("Гонка · Повтор двух кругов", "Race · Two-lap replay") :
                 Ui.T("Повтор круга", "Lap replay"), 15);
@@ -117,21 +123,31 @@ namespace LapDance
             transport.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             transport.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             TableLayoutPanel controls = Grid(2, 1, Theme.Surface);
-            controls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 285));
+            controls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 575));
             controls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             FlowLayoutPanel actions = Actions(FlowDirection.LeftToRight);
             actions.Padding = new Padding(6, 4, 0, 0);
-            play = MainForm.ActionButton("", 93, true, Glyph.Play);
-            play.Click += delegate { TogglePlay(); };
-            Button restart = MainForm.ActionButton(Ui.T("К старту", "To start"), 96, glyph: Glyph.Restart);
-            restart.Click += delegate { replay.Seek(0); DrawFrame(true); };
-            rate = MainForm.ActionButton("", 69, glyph: Glyph.Clock);
-            rate.Click += delegate { ChangeRate(); };
-            actions.Controls.Add(play); actions.Controls.Add(restart); actions.Controls.Add(rate);
+            actions.Controls.Add(PlayerButton("", 38, Ui.T("К началу", "Go to start"),
+                "Home", () => SeekTo(0), Glyph.Restart));
+            actions.Controls.Add(PlayerButton(Ui.T("−5 с", "−5 s"), 58, Ui.T("На 5 секунд назад", "Back 5 seconds"),
+                "↓ / Shift+←", () => SeekBy(-5)));
+            actions.Controls.Add(PlayerButton(Ui.T("−1 с", "−1 s"), 58, Ui.T("На 1 секунду назад", "Back 1 second"),
+                "←", () => SeekBy(-1)));
+            play = PlayerButton("", 94, Ui.T("Старт или пауза", "Play or pause"),
+                Ui.T("Пробел", "Space"), TogglePlay, Glyph.Play, true);
+            actions.Controls.Add(play);
+            actions.Controls.Add(PlayerButton(Ui.T("+1 с", "+1 s"), 58, Ui.T("На 1 секунду вперёд", "Forward 1 second"),
+                "→", () => SeekBy(1)));
+            actions.Controls.Add(PlayerButton(Ui.T("+5 с", "+5 s"), 58, Ui.T("На 5 секунд вперёд", "Forward 5 seconds"),
+                "↑ / Shift+→", () => SeekBy(5)));
+            actions.Controls.Add(PlayerButton("", 38, Ui.T("К концу", "Go to end"),
+                "End", () => SeekTo(replay.Duration), Glyph.Finish));
+            rate = PlayerButton(RateLabel(replay.Rate) + " ▾", 96,
+                Ui.T("Скорость воспроизведения", "Playback speed"), "", ShowSpeedMenu, Glyph.Clock);
+            rate.Margin = new Padding(11, 0, 3, 0);
+            actions.Controls.Add(rate);
             controls.Controls.Add(actions, 0, 0);
-            timing = LabelFor("", 10);
-            timing.TextAlign = ContentAlignment.MiddleRight;
-            timing.Padding = new Padding(0, 0, 12, 0);
+            timing = new RaceClock();
             controls.Controls.Add(timing, 1, 0);
             transport.Controls.Add(controls, 0, 0);
 
@@ -146,13 +162,10 @@ namespace LapDance
             };
             timeline.MouseUp += delegate { EndScrub(); };
             timeline.MouseCaptureChanged += delegate { if (!timeline.Capture) EndScrub(); };
-            timeline.Scroll += delegate {
-                replay.Seek(replay.Duration * timeline.Value / timeline.Maximum);
-                DrawFrame(true);
-            };
+            timeline.Scroll += delegate { SeekTo(replay.Duration * timeline.Value / timeline.Maximum); };
             transport.Controls.Add(timeline, 0, 1);
             root.Controls.Add(transport, 0, 2);
-            timer.Tick += delegate { replay.Advance(); DrawFrame(false); };
+            timer.Tick += delegate { replay.Advance(false); DrawFrame(false); };
             if (has3D && previous != null && previous.preview != null)
             {
                 CreatePreview();
@@ -190,9 +203,11 @@ namespace LapDance
             string navigation = Ui.T("Колёсико — масштаб · СКМ — сдвиг · ПКМ — поворот",
                 "Wheel to zoom · Middle mouse to pan · Right mouse to orbit");
             if (!experimental) return navigation;
-            string source = elevation == null ? Ui.T("Плоская схема", "Flat track preview") :
+            bool hasRoad = session.Data.DetailedMap != null && session.Data.DetailedMap.Surface != null;
+            string source = elevation == null ? (hasRoad ? Ui.T("Плоская схема", "Flat track preview") : Ui.T("Траектория GPS", "GPS trajectory")) :
                 string.Format(CultureInfo.CurrentCulture, Ui.T("Рельеф IBT · перепад {0:0.#} м", "IBT elevation · {0:0.#} m range"),
                     elevation.Maximum - elevation.Minimum);
+            if (!hasRoad && elevation != null) source = Ui.T("Траектория GPS", "GPS trajectory") + "  ·  " + source;
             return source + "  ·  " + navigation;
         }
 
@@ -241,11 +256,49 @@ namespace LapDance
             DrawFrame(true);
         }
 
-        private void ChangeRate()
+        private CapsuleButton PlayerButton(string text, int width, string name, string shortcut, Action action,
+            Glyph glyph = Glyph.None, bool primary = false)
         {
-            speed = (speed + 1) % Rates.Length;
-            replay.SetRate(Rates[speed]);
+            CapsuleButton button = MainForm.ActionButton(text, width, primary, glyph);
+            button.AccessibleName = name;
+            playerTips.SetToolTip(button, shortcut.Length == 0 ? name : name + " (" + shortcut + ")");
+            button.Click += delegate { action(); };
+            return button;
+        }
+
+        private static string RateLabel(double value)
+        {
+            return value.ToString("0.##", CultureInfo.GetCultureInfo(Ui.English ? "en-US" : "ru-RU")) + "×";
+        }
+
+        internal bool SpeedMenuOpen { get { return speedMenu != null && speedMenu.Visible; } }
+
+        private void ShowSpeedMenu()
+        {
+            if (SpeedMenuOpen) return;
+            ContextMenuStrip menu = MainForm.NewMenu(this);
+            speedMenu = menu;
+            menu.AccessibleName = rate.AccessibleName;
+            menu.Closed += delegate { speedMenu = null; };
+            foreach (double value in Rates)
+                menu.Items.Add(MainForm.MenuItem(RateLabel(value), value == replay.Rate, true, () => {
+                    replay.SetRate(value);
+                    rate.Text = RateLabel(value) + " ▾";
+                    DrawFrame(true);
+                }));
+            menu.Show(rate, new Point(0, 0), ToolStripDropDownDirection.AboveRight);
+        }
+
+        private void SeekTo(double seconds)
+        {
+            replay.Seek(seconds);
             DrawFrame(true);
+        }
+
+        private void SeekBy(double seconds)
+        {
+            if (replay.Playing) replay.Advance(false);
+            SeekTo(replay.Elapsed + seconds);
         }
 
         private void EndScrub()
@@ -258,38 +311,65 @@ namespace LapDance
 
         private void DrawFrame(bool force)
         {
-            if (timer.Enabled != replay.Playing) timer.Enabled = replay.Playing;
-            if (force) replay.RefreshInputs();
+            bool wasPlaying = timer.Enabled;
+            if (wasPlaying != replay.Playing) timer.Enabled = replay.Playing;
             if (view3D) preview.Frame(force);
             else map.RaceFrame(force);
-            hudA.Invalidate();
-            if (hudB != null) hudB.Invalidate();
-            int tick = (int)(replay.Elapsed * 10);
+            long now = frameClock.ElapsedMilliseconds;
+            if (force || !replay.Playing || now - lastHud >= 31)
+            {
+                lastHud = now;
+                if (replay.A.ReadInputs() || force) hudA.Invalidate();
+                if (hudB != null && (replay.B.ReadInputs() || force)) hudB.Invalidate();
+            }
+            if (force || wasPlaying != replay.Playing)
+            {
+                play.Text = replay.Playing ? Ui.T("Пауза", "Pause") : Ui.T("Старт", "Play");
+                play.Glyph = replay.Playing ? Glyph.Pause : Glyph.Play;
+            }
+            int tick = (int)Math.Round(replay.Elapsed * 10);
             if (!force && replay.Playing && tick == previousTenth) return;
             previousTenth = tick;
-            if (!scrubbing) timeline.Value = (int)Math.Round(replay.Elapsed / replay.Duration * timeline.Maximum);
-            play.Text = replay.Playing ? Ui.T("Пауза", "Pause") : Ui.T("Старт", "Play");
-            play.Glyph = replay.Playing ? Glyph.Pause : Glyph.Play;
-            rate.Text = Rates[speed].ToString("0.#", CultureInfo.InvariantCulture) + "×";
-            string clock = RaceTime(replay.Elapsed) + " / " + RaceTime(replay.Duration);
-            timing.Text = replay.A.Lap.IsRally ? "≈ " + clock : replay.HasReference && !replay.A.Lap.HasWorld ? clock + "     ·     Δ A − B   " + Values.Signed(replay.Gap, 2) + Ui.T(" с", " s") : clock;
+            int position = (int)Math.Round(replay.Elapsed / replay.Duration * timeline.Maximum);
+            if (!scrubbing && timeline.Value != position) timeline.Value = position;
+            string clock = RaceTime(tick) + " / " + totalTime;
+            double gap = replay.Gap;
+            if (replay.A.Lap.IsRally) clock = "≈ " + clock;
+            else if (!double.IsNaN(gap)) clock += "     ·     Δ A − B   " + Values.Signed(gap, 2) + Ui.T(" с", " s");
+            timing.ShowTime(clock);
         }
 
-        private static string RaceTime(double seconds)
+        private static string RaceTime(int tenths)
         {
-            int tenths = (int)Math.Round(seconds * 10);
             return string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}.{2}", tenths / 600, tenths / 10 % 60, tenths % 10);
         }
 
-        protected override bool ProcessCmdKey(ref Message message, Keys key)
+        internal bool HandlePlaybackKey(Keys key, bool repeating)
         {
-            if (key == Keys.Space && !(ActiveControl is Button)) { TogglePlay(); return true; }
-            return base.ProcessCmdKey(ref message, key);
+            switch (key)
+            {
+                case Keys.Space: if (!repeating) TogglePlay(); return true;
+                case Keys.Left: SeekBy(-1); return true;
+                case Keys.Right: SeekBy(1); return true;
+                case Keys.Down:
+                case Keys.Shift | Keys.Left: SeekBy(-5); return true;
+                case Keys.Up:
+                case Keys.Shift | Keys.Right: SeekBy(5); return true;
+                case Keys.Home: SeekTo(0); return true;
+                case Keys.End: SeekTo(replay.Duration); return true;
+                default: return false;
+            }
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { timer.Dispose(); session.Dispose(); }
+            if (disposing)
+            {
+                if (speedMenu != null) speedMenu.Dispose();
+                playerTips.Dispose();
+                timer.Dispose();
+                session.Dispose();
+            }
             base.Dispose(disposing);
         }
 
@@ -321,13 +401,52 @@ namespace LapDance
         }
     }
 
+    internal sealed class RaceClock : Control
+    {
+        private readonly Font digits = Theme.Font(10, true);
+        private string caption = "";
+
+        internal RaceClock()
+        {
+            Dock = DockStyle.Fill;
+            Margin = Padding.Empty;
+            BackColor = Theme.Surface;
+            ForeColor = Theme.Text;
+            AccessibleName = Ui.T("Время повтора", "Replay time");
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
+        }
+
+        internal void ShowTime(string value)
+        {
+            if (value == caption) return;
+            caption = value;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            Rectangle text = ClientRectangle;
+            text.Width = Math.Max(0, text.Width - 12);
+            TextRenderer.DrawText(e.Graphics, caption, digits, text, ForeColor, TextFormatFlags.Right |
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) digits.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     internal sealed class RaceHud : Control
     {
         private readonly RaceReplay.Car car;
         private readonly string slot, driver;
         private readonly Color accent, throttle, brake, wheel, handbrake;
         private readonly Font nameFont = Theme.Font(11, true), bodyFont = Theme.Font(9, true), noteFont = Theme.Font(8);
-        private readonly PointF[] points = new PointF[RaceReplay.Car.HistorySteps + 1];
+        private PointF[] points = new PointF[0];
         private readonly StringFormat trimmed = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
         internal RaceHud(RaceReplay.Car car, string slot, Color accent)
@@ -355,8 +474,8 @@ namespace LapDance
             using (SolidBrush ink = new SolidBrush(Theme.Text))
                 g.DrawString(slot + "  " + driver, nameFont, ink, new RectangleF(2 * pad, 10 * scale, Math.Max(0, Width - 3 * pad), 25 * scale), trimmed);
 
-            string speed = "≈ " + Math.Round(car.Speed) + Ui.T(" км/ч", " km/h");
-            string gear = car.Gear == 0 ? "N" : Values.Number(car.Gear, 0);
+            string speed = (car.Lap.FromIbt ? "" : "≈ ") + Values.Number(car.Speed, 0) + Ui.T(" км/ч", " km/h");
+            string gear = Values.Gear(car.Gear);
             string engine = double.IsNaN(car.Rpm) ? "" : "  ·  " + Math.Round(car.Rpm) + Ui.T(" об/мин", " rpm");
             string finished = car.Finished ? (car.Lap.IsRally ? Ui.T("  ·  конец записи", "  ·  end of recording") : Ui.T("  ·  финиш", "  ·  finished")) : "";
             using (SolidBrush ink = new SolidBrush(Theme.Muted))
@@ -368,7 +487,8 @@ namespace LapDance
             bool manual = car.Lap.Has(Signal.Handbrake);
             Theme.TextAt(g, Ui.T("Газ ", "Throttle ") + Percent(car.Gas[current]), bodyFont, throttle, pad, legend);
             Theme.TextAt(g, Ui.T("Тормоз ", "Brake ") + Percent(car.Brake[current]), bodyFont, brake, Width * .29f, legend);
-            string direction = car.Lap.IsRally ? Percent(car.Steering) : double.IsNaN(car.Steering) ? "IBT" : Values.Number(car.Steering, 0) + "°";
+            string direction = car.Lap.IsRally ? Percent(car.Steering) : double.IsNaN(car.Steering) ?
+                (car.Lap.FromIbt ? "—" : "IBT") : Values.Number(car.Steering, 0) + "°";
             Theme.TextAt(g, Ui.T("Руль ", "Steer ") + direction, bodyFont, wheel, Width * (manual ? .53f : .67f), legend);
             if (manual) Theme.TextAt(g, Ui.T("Ручник ", "Handbrake ") + Percent(car.Handbrake[current]), bodyFont, handbrake, Width * .74f, legend);
 
@@ -390,10 +510,12 @@ namespace LapDance
                 g.DrawLine(grid, box.Left, box.Top + box.Height / 2, box.Right, box.Top + box.Height / 2);
                 g.DrawLine(grid, box.Left, box.Bottom, box.Right, box.Bottom);
             }
-            Trace(g, box, car.Gas, throttle, scale);
-            Trace(g, box, car.Brake, brake, scale);
-            if (car.HasWheel) Trace(g, box, car.Wheel, wheel, scale);
-            if (manual) Trace(g, box, car.Handbrake, handbrake, scale);
+            if (points.Length != car.Count) points = new PointF[car.Count];
+            // A wider throttle stroke keeps both colors visible when the pedals share a level.
+            Trace(g, box, car.Gas, throttle, 2.5f * scale);
+            Trace(g, box, car.Brake, brake, 1.25f * scale);
+            if (car.HasWheel) Trace(g, box, car.Wheel, wheel, 1.4f * scale);
+            if (manual) Trace(g, box, car.Handbrake, handbrake, 1.4f * scale);
             Theme.TextAt(g, Ui.T("−4 с", "−4 s"), noteFont, Theme.Muted, box.Left, box.Bottom + 4 * scale);
             string now = Ui.T("Сейчас", "Now");
             Theme.TextAt(g, now, noteFont, Theme.Muted, box.Right - g.MeasureString(now, noteFont).Width, box.Bottom + 4 * scale);
@@ -414,17 +536,20 @@ namespace LapDance
             }
         }
 
-        private void Trace(Graphics g, RectangleF box, double[] values, Color color, float scale)
+        private void Trace(Graphics g, RectangleF box, double[] values, Color color, float stroke)
         {
-            float width = (float)(box.Width * car.HistoryWidth);
+            double now = car.HistoryTime[car.Count - 1];
+            bool dense = car.Count > 1;
             for (int i = 0; i < car.Count; i++)
             {
-                float x = car.Count > 1 ? box.Right - width + width * i / (car.Count - 1) : box.Right;
+                float x = box.Right - (float)((now - car.HistoryTime[i]) * box.Width / RaceReplay.HistorySeconds);
                 points[i] = new PointF(x, box.Bottom - (float)values[i] * box.Height);
+                dense &= !double.IsNaN(values[i]);
             }
-            using (Pen trace = Theme.TrackPen(color, 1.4f * scale))
+            using (Pen trace = Theme.TrackPen(color, stroke))
             {
-                using (GraphicsPath line = new GraphicsPath())
+                if (dense) g.DrawLines(trace, points);
+                else using (GraphicsPath line = new GraphicsPath())
                 {
                     for (int i = 1; i < car.Count; i++)
                         if (!double.IsNaN(values[i - 1]) && !double.IsNaN(values[i])) line.AddLine(points[i - 1], points[i]);
@@ -433,8 +558,9 @@ namespace LapDance
                 }
                 if (double.IsNaN(values[car.Count - 1])) return;
                 PointF end = points[car.Count - 1];
+                float radius = Math.Max(1.6f, stroke * .9f);
                 using (SolidBrush fill = new SolidBrush(color))
-                    g.FillEllipse(fill, end.X - 2 * scale, end.Y - 2 * scale, 4 * scale, 4 * scale);
+                    g.FillEllipse(fill, end.X - radius, end.Y - radius, 2 * radius, 2 * radius);
             }
         }
 

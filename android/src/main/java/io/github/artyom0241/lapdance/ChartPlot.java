@@ -178,7 +178,8 @@ final class ChartPlot extends View implements Workspace.Listener {
                 stroke(colors.grid,dp*.8f); pen.setPathEffect(dashed);
                 c.drawLine(band.plot.left,gy,band.plot.right,gy,pen);
                 pen.setPathEffect(null);
-                text(c,numbers.value(tick,band.tick<1 ? 1 : 0),band.plot.left-4*dp,gy+3*dp,colors.muted,8.5f,false,Paint.Align.RIGHT);
+                String label=band.channel==Channel.GEAR ? numbers.gear(tick) : numbers.value(tick,band.tick<1 ? 1 : 0);
+                text(c,label,band.plot.left-4*dp,gy+3*dp,colors.muted,8.5f,false,Paint.Align.RIGHT);
             }
             stroke(colors.border,dp);
             c.drawLine(band.plot.left,band.plot.top,band.plot.left,band.plot.bottom,pen);
@@ -248,8 +249,9 @@ final class ChartPlot extends View implements Workspace.Listener {
             fill(colors.raised);
             c.drawRoundRect(bx,by,bx+width,by+16*dp,5*dp,5*dp,pen);
             int decimals=band.channel==Channel.LINE || band.channel==Channel.GAP ? 2 : band.channel==Channel.SPEED ? 1 : 0;
-            chip(c,bx,by,a,decimals,colors.red);
-            if (state.data.hasReference()) chip(c,bx+48*dp,by,b,decimals,colors.blue);
+            chip(c,bx,by,band.channel==Channel.GEAR ? numbers.gear(a) : numbers.value(a,decimals),colors.red);
+            if (state.data.hasReference())
+                chip(c,bx+48*dp,by,band.channel==Channel.GEAR ? numbers.gear(b) : numbers.value(b,decimals),colors.blue);
         }
     }
 
@@ -260,9 +262,9 @@ final class ChartPlot extends View implements Workspace.Listener {
         fill(color); c.drawCircle(x,y,3*dp,pen);
     }
 
-    private void chip(Canvas c,float x,float y,double number,int precision,int color) {
+    private void chip(Canvas c,float x,float y,String reading,int color) {
         fill(color); c.drawCircle(x+5*dp,y+8*dp,2*dp,pen);
-        text(c,numbers.value(number,precision),x+10*dp,y+11.3f*dp,colors.ink,9,false,Paint.Align.LEFT);
+        text(c,reading,x+10*dp,y+11.3f*dp,colors.ink,9,false,Paint.Align.LEFT);
     }
 
     private Band bandAt(float y) {

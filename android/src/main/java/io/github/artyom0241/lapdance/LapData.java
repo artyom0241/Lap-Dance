@@ -191,7 +191,9 @@ final class LapData {
                         Sample previous = samples.get(samples.size() - 1);
                         if (previous.distance >= station || previous.time >= lapTime) throw badLap();
                     }
-                    samples.add(new Sample(station, lapTime, lateral, yaw, (controls & 255) / 255., (controls >>> 8 & 255) / 255., controls >>> 24));
+                    // The lapfile byte uses 0=reverse, 1=neutral, 2=first.
+                    int gear = (controls >>> 24) - 1;
+                    samples.add(new Sample(station, lapTime, lateral, yaw, (controls & 255) / 255., (controls >>> 8 & 255) / 255., gear));
                 }
                 elapsed += sector.seconds;
             }
@@ -265,7 +267,7 @@ final class LapData {
                 case SPEED: return hasWorld() ? sample.speed : Double.isNaN(estimate) ? speed(sample.distance) : estimate;
                 case GAS: return sample.gas;
                 case BRAKE: return sample.brake;
-                case GEAR: return sample.gear;
+                case GEAR: return sample.gear==Integer.MIN_VALUE ? Double.NaN : sample.gear;
                 case RPM: return hasWorld() ? sample.rpm : ibt==null ? Double.NaN : ibt.at(sample.time,true);
                 case STEER: return hasWorld() ? sample.steering : ibt==null ? Double.NaN : ibt.at(sample.time,false);
                 case HANDBRAKE: return hasWorld() ? sample.handbrake : Double.NaN;

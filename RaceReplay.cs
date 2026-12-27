@@ -10,50 +10,95 @@ namespace LapDance
 
         internal sealed class Car
         {
-            internal const int HistorySteps = 120;
+            private const int MaxHistorySamples = 2048;
             internal readonly Lap Lap;
-            internal readonly double[] Gas = new double[HistorySteps + 1];
-            internal readonly double[] Brake = new double[HistorySteps + 1];
-            internal readonly double[] Handbrake = new double[HistorySteps + 1];
-            internal readonly double[] Wheel = new double[HistorySteps + 1];
+            internal double[] HistoryTime = new double[256];
+            internal double[] Gas = new double[256], Brake = new double[256], Handbrake = new double[256], Wheel = new double[256];
             internal int Count;
             internal Sample Position;
-            internal double Speed, Rpm, Steering, Gear, HistoryWidth;
+            internal double Speed, Rpm, Steering, Gear;
+            private double lastInputTime;
             private object lastTelemetry;
             internal bool HasWheel { get { return Lap.Has(Signal.Steering); } }
             internal bool Finished { get { return Position.Time >= Lap.Duration; } }
 
             internal Car(Lap lap) { Lap = lap; }
 
-            internal void Read(double elapsed)
+            internal void Move(double elapsed)
             {
                 double time = Math.Min(elapsed, Lap.Duration);
+                if (Count == 0 || Position.Time != time) Position = Lap.AtTime(time);
+            }
+
+            internal bool ReadInputs()
+            {
+                double time = Position.Time;
                 object telemetry = Lap.IsRally ? (object)Lap.Ngp : Lap.Telemetry;
-                if (Count != 0 && Position.Time == time && lastTelemetry == telemetry) return;
+                if (Count != 0 && lastInputTime == time && lastTelemetry == telemetry) return false;
+                lastInputTime = time;
                 lastTelemetry = telemetry;
-                Position = Lap.AtTime(time);
                 Speed = Lap.SignalAt(Position, Signal.Speed);
                 Rpm = Lap.SignalAt(Position, Signal.Rpm);
                 Steering = Lap.SignalAt(Position, Signal.Steering);
                 Gear = Lap.SignalAt(Position, Signal.Gear);
-                double range = Lap.IsRally ? 1 : SteeringRange;
-                double start = Math.Max(0, time - HistorySeconds);
-                HistoryWidth = (time - start) / HistorySeconds;
-                int intervals = (int)Math.Ceiling(HistoryWidth * HistorySteps);
-                Count = intervals + 1;
-                for (int i = 0; i < Count; i++)
+                double start = Math.Max(Lap.Samples[0].Time, time - HistorySeconds);
+                ReadHistory(start, time);
+                return true;
+            }
+
+            private void ReadHistory(double start, double end)
+            {
+                NgpTelemetry log = Lap.IsRally ? Lap.Ngp : null;
+                int first = Boundary(start, log, true), stop = Boundary(end, log, false);
+                int stride = Math.Max(1, (stop - first + MaxHistorySamples - 1) / MaxHistorySamples);
+                if (first % stride != 0) first += stride - first % stride;
+                int inside = first < stop ? (stop - first - 1) / stride + 1 : 0;
+                int needed = inside + (start < end ? 2 : 1);
+                if (needed > HistoryTime.Length)
                 {
-                    double t = intervals == 0 ? time : start + (time - start) * i / intervals;
-                    Sample frame = Lap.AtTime(t);
-                    Gas[i] = Lap.SignalAt(frame, Signal.Throttle);
-                    Brake[i] = Lap.SignalAt(frame, Signal.Brake);
-                    if (Lap.Has(Signal.Handbrake)) Handbrake[i] = Lap.SignalAt(frame, Signal.Handbrake);
-                    if (HasWheel) Wheel[i] = (Values.Clamp(Lap.SignalAt(frame, Signal.Steering) / range, -1, 1) + 1) / 2;
+                    int capacity = Math.Max(needed, HistoryTime.Length * 2);
+                    Array.Resize(ref HistoryTime, capacity);
+                    Array.Resize(ref Gas, capacity);
+                    Array.Resize(ref Brake, capacity);
+                    Array.Resize(ref Handbrake, capacity);
+                    Array.Resize(ref Wheel, capacity);
                 }
+                Count = 0;
+                bool wheel = HasWheel, handbrake = Lap.Has(Signal.Handbrake);
+                double range = Lap.IsRally ? 1 : SteeringRange;
+                // Anchor interior vertices to source timestamps and interpolate the two moving window edges.
+                if (start < end) Append(Lap.AtTime(start), wheel, handbrake, range);
+                for (int i = first; i < stop; i += stride)
+                    Append(log == null ? Lap.Samples[i] : new Sample { Time = log.TimeAt(i) }, wheel, handbrake, range);
+                Append(Position, wheel, handbrake, range);
+            }
+
+            private int Boundary(double time, NgpTelemetry log, bool strict)
+            {
+                int low = 0, high = log == null ? Lap.Samples.Length : log.FrameCount;
+                while (low < high)
+                {
+                    int mid = low + (high - low) / 2;
+                    double stamp = log == null ? Lap.Samples[mid].Time : log.TimeAt(mid);
+                    if (stamp < time || (strict && stamp == time)) low = mid + 1;
+                    else high = mid;
+                }
+                return low;
+            }
+
+            private void Append(Sample frame, bool wheel, bool handbrake, double range)
+            {
+                int i = Count++;
+                HistoryTime[i] = frame.Time;
+                Gas[i] = Lap.SignalAt(frame, Signal.Throttle);
+                Brake[i] = Lap.SignalAt(frame, Signal.Brake);
+                if (handbrake) Handbrake[i] = Lap.SignalAt(frame, Signal.Handbrake);
+                if (wheel) Wheel[i] = (Values.Clamp(Lap.SignalAt(frame, Signal.Steering) / range, -1, 1) + 1) / 2;
             }
         }
 
         private readonly Stopwatch clock = new Stopwatch();
+        private readonly Comparison data;
         private double origin;
         internal readonly Car A, B;
         internal readonly double Duration;
@@ -64,6 +109,7 @@ namespace LapDance
 
         internal RaceReplay(Comparison data)
         {
+            this.data = data;
             A = new Car(data.A);
             if (data.HasReference) B = new Car(data.B);
             Duration = HasReference ? Math.Max(A.Lap.Duration, B.Lap.Duration) : A.Lap.Duration;
@@ -75,10 +121,10 @@ namespace LapDance
         {
             get
             {
-                if (!HasReference || A.Lap.HasWorld) return double.NaN;
+                if (!HasReference || (A.Lap.HasWorld && !data.Mixed)) return double.NaN;
                 if (A.Finished && B.Finished) return A.Lap.Duration - B.Lap.Duration;
-                double station = Math.Min(A.Position.Distance, B.Position.Distance);
-                return A.Lap.At(station).Time - B.Lap.At(station).Time;
+                double station = Math.Min(data.ReplayDistance(A.Lap, A.Position.Distance), data.ReplayDistance(B.Lap, B.Position.Distance));
+                return A.Lap.At(data.NativeDistance(A.Lap, station)).Time - B.Lap.At(data.NativeDistance(B.Lap, station)).Time;
             }
         }
 
@@ -112,23 +158,23 @@ namespace LapDance
             if (resume && Elapsed < Duration) Play();
         }
 
-        internal void Advance()
+        internal void Advance(bool refreshInputs = true)
         {
             if (!Playing) return;
-            SetFrame(origin + clock.Elapsed.TotalSeconds * Rate);
+            SetFrame(origin + clock.Elapsed.TotalSeconds * Rate, refreshInputs);
             if (Elapsed >= Duration) clock.Reset();
         }
 
-        private void SetFrame(double seconds)
+        private void SetFrame(double seconds, bool refreshInputs = true)
         {
             Elapsed = Values.Clamp(seconds, 0, Duration);
-            RefreshInputs();
-        }
-
-        internal void RefreshInputs()
-        {
-            A.Read(Elapsed);
-            if (HasReference) B.Read(Elapsed);
+            A.Move(Elapsed);
+            if (HasReference) B.Move(Elapsed);
+            if (refreshInputs)
+            {
+                A.ReadInputs();
+                if (HasReference) B.ReadInputs();
+            }
         }
     }
 }

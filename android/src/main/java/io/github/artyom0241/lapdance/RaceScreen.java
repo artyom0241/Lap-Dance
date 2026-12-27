@@ -6,17 +6,27 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.Menu;
 import android.view.View;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.util.Locale;
+
 final class RaceScreen extends LinearLayout {
-    private static final double[] RATES={.5,1,2,4};
+    private static final double[] RATES={.25,.5,.75,1,1.25,1.5,2,4};
     private final Colors colors;
-    private final boolean english;
+    private final boolean english,wide;
     private final Numbers numbers;
+    private final DecimalFormat speedFormat;
     private final RaceReplay replay;
     private final Workspace mapState;
     private final MapPlot map;
@@ -26,15 +36,18 @@ final class RaceScreen extends LinearLayout {
     private final Runnable frame=this::advance;
     private boolean scrubbing,resume;
     private Glyph playIcon;
-    private int speed=1,previous=-1;
+    private PopupMenu speedMenu;
+    private int previous=-1;
 
     RaceScreen(Context context,Colors colors,boolean english,boolean wide,RaceReplay replay,
                LapData.Comparison data,int mode,RaceScreen previousScreen,Runnable chooseMap) {
         super(context);
-        this.colors=colors; this.english=english; this.replay=replay;
+        this.colors=colors; this.english=english; this.wide=wide; this.replay=replay;
         numbers=new Numbers(english);
-        for (int i=0; i<RATES.length; i++) if (RATES[i]==replay.rate()) speed=i;
+        speedFormat=new DecimalFormat("0.##",DecimalFormatSymbols.getInstance(english ? Locale.US : Locale.forLanguageTag("ru-RU")));
         setOrientation(VERTICAL);
+        setFocusableInTouchMode(true);
+        setDefaultFocusHighlightEnabled(false);
         mapState=new Workspace();
         mapState.mode=mode;
         mapState.load(data);
@@ -58,23 +71,40 @@ final class RaceScreen extends LinearLayout {
 
         LinearLayout playback=panel(VERTICAL,5), buttons=new LinearLayout(context);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton start=boundaryButton(Glyph.RESTART,t("К началу","Go to start"),() -> seekTo(0));
+        ImageButton end=boundaryButton(Glyph.FINISH,t("К концу","Go to end"),() -> seekTo(replay.duration));
+        if (wide) chip(buttons,start,0);
+        playerControl(buttons,skipButton(-5));
+        playerControl(buttons,skipButton(-1));
         play=button("",true,this::toggle);
-        chip(buttons,play,0);
-        TextView restart=button(t("К старту","To start"),false,() -> { replay.seek(0); redraw(true); });
-        Glyph.RESTART.attach(restart); chip(buttons,restart,4);
-        rate=button("",false,() -> {
-            speed=(speed+1)%RATES.length; replay.rate(RATES[speed]); redraw(true);
-        });
-        Glyph.CLOCK.attach(rate);
-        chip(buttons,rate,4);
+        playerControl(buttons,play);
+        playerControl(buttons,skipButton(1));
+        playerControl(buttons,skipButton(5));
+        if (wide) chip(buttons,end,4);
+        rate=button("",false,this::showSpeedMenu);
+        rate.setTooltipText(t("Скорость воспроизведения","Playback speed"));
+        showRate();
+        if (wide) Glyph.CLOCK.attach(rate);
         time=text("",12,colors.ink,true);
         time.setGravity(wide ? Gravity.END|Gravity.CENTER_VERTICAL : Gravity.CENTER);
+        LinearLayout details=buttons;
+        playback.addView(buttons,new LayoutParams(-1,-2));
         if (wide) {
             time.setPadding(dp(8),0,dp(8),0);
-            buttons.addView(time,new LayoutParams(0,dp(48),1));
+            chip(details,rate,10);
+        } else {
+            details=new LinearLayout(context);
+            details.setGravity(Gravity.CENTER_VERTICAL);
+            time.setSingleLine(false);
+            time.setMaxLines(2);
+            chip(details,start,0);
+            chip(details,end,4);
+            LayoutParams detailsSize=new LayoutParams(-1,-2);
+            detailsSize.topMargin=dp(4);
+            playback.addView(details,detailsSize);
         }
-        playback.addView(buttons,new LayoutParams(-1,-2));
-        if (!wide) playback.addView(time,new LayoutParams(-1,dp(25)));
+        details.addView(time,new LayoutParams(0,dp(48),1));
+        if (!wide) chip(details,rate,4);
         timeline=new SeekBar(context);
         timeline.setMax(10000);
         timeline.setProgressTintList(ColorStateList.valueOf(colors.accent));
@@ -82,7 +112,7 @@ final class RaceScreen extends LinearLayout {
         timeline.setContentDescription(t("Время гонки","Race timeline"));
         timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seek,int position,boolean user) {
-                if (user) { replay.seek(replay.duration*position/seek.getMax()); redraw(true); }
+                if (user) seekTo(replay.duration*position/seek.getMax());
             }
             @Override public void onStartTrackingTouch(SeekBar seek) {
                 scrubbing=true; resume=replay.playing;
@@ -148,6 +178,65 @@ final class RaceScreen extends LinearLayout {
         redraw(true);
     }
 
+    private void seekTo(double seconds) {
+        replay.seek(seconds);
+        redraw(true);
+    }
+
+    private void seekBy(int seconds) {
+        if (replay.playing) replay.advance();
+        seekTo(replay.elapsed+seconds);
+    }
+
+    boolean handlePlaybackKey(KeyEvent event) {
+        if (speedMenu!=null || (!event.hasNoModifiers() && !event.hasModifiers(KeyEvent.META_SHIFT_ON))) return false;
+        int step=event.isShiftPressed() ? 5 : 1;
+        Runnable action;
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_SPACE:
+                if (!event.hasNoModifiers()) return false;
+                if (event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0) toggle();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT: action=() -> seekBy(-step); break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: action=() -> seekBy(step); break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: action=() -> seekBy(-5); break;
+            case KeyEvent.KEYCODE_DPAD_UP: action=() -> seekBy(5); break;
+            case KeyEvent.KEYCODE_MOVE_HOME: action=() -> seekTo(0); break;
+            case KeyEvent.KEYCODE_MOVE_END: action=() -> seekTo(replay.duration); break;
+            default: return false;
+        }
+        if (event.getAction()==KeyEvent.ACTION_DOWN) action.run();
+        return true;
+    }
+
+    private String speedLabel(double value) {
+        return speedFormat.format(value)+"×";
+    }
+
+    private void showRate() {
+        String value=speedLabel(replay.rate());
+        rate.setText(value+" ▾");
+        rate.setContentDescription(t("Скорость воспроизведения","Playback speed")+", "+value);
+    }
+
+    private void showSpeedMenu() {
+        if (speedMenu!=null) return;
+        Context menuTheme=new ContextThemeWrapper(getContext(),colors.light ? android.R.style.Theme_Material_Light : android.R.style.Theme_Material);
+        PopupMenu menu=new PopupMenu(menuTheme,rate);
+        speedMenu=menu;
+        for (int i=0; i<RATES.length; i++)
+            menu.getMenu().add(1,i,Menu.NONE,speedLabel(RATES[i])).setCheckable(true).setChecked(RATES[i]==replay.rate());
+        menu.getMenu().setGroupCheckable(1,true,true);
+        menu.setOnMenuItemClickListener(item -> {
+            replay.rate(RATES[item.getItemId()]);
+            showRate();
+            redraw(true);
+            return true;
+        });
+        menu.setOnDismissListener(popup -> speedMenu=null);
+        menu.show();
+    }
+
     private void advance() { replay.advance(); redraw(false); }
 
     private void redraw(boolean force) {
@@ -158,12 +247,15 @@ final class RaceScreen extends LinearLayout {
         if (force || !replay.playing || tenth!=previous) {
             previous=tenth;
             if (!scrubbing) timeline.setProgress((int)Math.round(timeline.getMax()*replay.elapsed/replay.duration));
-            play.setText(replay.playing ? t("Пауза","Pause") : t("Старт","Play"));
             Glyph icon=replay.playing ? Glyph.PAUSE : Glyph.PLAY;
-            if (playIcon!=icon) { playIcon=icon; icon.attach(play); }
-            rate.setText((speed==0 ? "0.5" : Integer.toString((int)RATES[speed]))+"×");
+            if (playIcon!=icon) {
+                playIcon=icon;
+                play.setText(replay.playing ? t("Пауза","Pause") : t("Старт","Play"));
+                icon.attach(play);
+            }
             String clock=formatTime(replay.elapsed)+" / "+formatTime(replay.duration);
-            time.setText(replay.a.lap.rally() ? "≈ "+clock : replay.hasReference() && !replay.a.lap.hasWorld() ? clock+"    ·    Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s") : clock);
+            time.setText(replay.a.lap.rally() ? "≈ "+clock : replay.hasReference() && !replay.a.lap.hasWorld() ?
+                clock+(wide ? "    ·    " : "\n")+"Δ A − B  "+numbers.signed(replay.gap(),2)+t(" с"," s") : clock);
         }
         removeCallbacks(frame);
         if (replay.playing && isAttachedToWindow()) postOnAnimation(frame);
@@ -171,11 +263,13 @@ final class RaceScreen extends LinearLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (isInTouchMode()) requestFocus();
         if (replay.playing) postOnAnimation(frame);
     }
 
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(frame);
+        if (speedMenu!=null) speedMenu.dismiss();
         super.onDetachedFromWindow();
     }
 
@@ -223,7 +317,44 @@ final class RaceScreen extends LinearLayout {
         return button;
     }
 
-    private void buttonBackground(TextView button,boolean primary) {
+    private TextView skipButton(int seconds) {
+        int length=Math.abs(seconds);
+        String label=(seconds<0 ? "−" : "+")+length+t(" с"," s");
+        String name=seconds<0 ? t("Назад на ","Back ")+length+t(" с"," s")
+            : t("Вперёд на ","Forward ")+length+t(" с"," s");
+        TextView button=button(label,false,() -> seekBy(seconds));
+        button.setContentDescription(name);
+        button.setTooltipText(name);
+        return button;
+    }
+
+    private ImageButton boundaryButton(Glyph glyph,String name,Runnable click) {
+        ImageButton button=new ImageButton(getContext());
+        button.setMinimumWidth(dp(48)); button.setMinimumHeight(dp(48));
+        button.setPadding(dp(16),dp(16),dp(16),dp(16));
+        button.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        button.setImageDrawable(glyph.icon(colors.ink));
+        button.setFocusable(true);
+        button.setContentDescription(name);
+        button.setTooltipText(name);
+        button.setOnClickListener(view -> click.run());
+        buttonBackground(button,false);
+        return button;
+    }
+
+    private void playerControl(LinearLayout line,TextView button) {
+        button.setPadding(dp(4),0,dp(4),0);
+        if (wide) {
+            if (button==play) button.setMinWidth(dp(78));
+            chip(line,button,4);
+        } else {
+            LayoutParams size=new LayoutParams(0,dp(48),button==play ? 1.4f : 1);
+            size.leftMargin=line.getChildCount()==0 ? 0 : dp(4);
+            line.addView(button,size);
+        }
+    }
+
+    private void buttonBackground(View button,boolean primary) {
         int fill=primary ? colors.accent : colors.raised, ink=primary ? colors.accentInk : colors.ink;
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(Colors.alpha(ink,45)),
             shape(fill,24,0),shape(0xffffffff,24,0)));

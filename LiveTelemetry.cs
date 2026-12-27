@@ -9,15 +9,34 @@ using System.Text;
 
 namespace LapDance
 {
+    internal struct LiveLapPosition
+    {
+        internal readonly string Layout;
+        internal readonly int Session;
+        internal readonly double Fraction, Length;
+        internal readonly bool OnCourse;
+
+        internal LiveLapPosition(string layout, int session, double fraction, double length, bool onCourse)
+        {
+            Layout = layout;
+            Session = session;
+            Fraction = fraction;
+            Length = length;
+            OnCourse = onCourse;
+        }
+    }
+
     internal sealed class LiveFrame
     {
         internal readonly double Speed, Rpm, Gas, Brake, Clutch, Steering;
         internal readonly int Gear;
+        internal readonly LiveLapPosition Position;
         internal const int NoGear = int.MinValue;
 
         internal LiveFrame(double speed, double rpm, int gear, double gas, double brake, double clutch, double steering,
-            bool steeringInDegrees)
+            bool steeringInDegrees, LiveLapPosition position = default(LiveLapPosition))
         {
+            Position = position;
             Speed = Number(Math.Abs(speed), 0, 1000);
             Rpm = Number(rpm, 0, 50000);
             Gear = gear >= -1 && gear <= 14 ? gear : NoGear;
@@ -153,11 +172,21 @@ namespace LapDance
     {
         private readonly byte[] nameBytes = new byte[32];
         private int variableOffset, variableCount, stride;
-        private int speed, rpm, gear, gas, brake, clutch, steer, inCar;
+        private int speed, rpm, gear, gas, brake, clutch, steer, inCar, progress, pit, session;
+        private int? sessionInfoVersion;
+        private byte[] sessionInfo = new byte[0];
+        private string layout;
+        private double length;
 
         internal IRacingLive() : base(@"Local\IRSDKMemMapFileName") { }
 
-        protected override void ResetPage() { variableOffset = -1; }
+        protected override void ResetPage()
+        {
+            variableOffset = -1;
+            sessionInfoVersion = null;
+            layout = null;
+            length = 0;
+        }
 
         protected override LiveFrame ReadPage(MemoryMappedViewAccessor bytes, out int tick)
         {
@@ -178,17 +207,42 @@ namespace LapDance
                 if (unchecked(candidate - tick) > 0) { newest = header; tick = candidate; }
             }
             int start = bytes.ReadInt32(newest + 4);
-            if (start < 112 || start + (long)stride > bytes.Capacity || (inCar >= 0 && bytes.ReadByte(start + inCar) == 0))
-                return null;
+            if (start < 112 || start + (long)stride > bytes.Capacity) return null;
+            bool driving = inCar >= 0 && bytes.ReadByte(start + inCar) != 0;
+            if (inCar >= 0 && !driving) return null;
+            ReadLayout(bytes);
+            var position = new LiveLapPosition(layout, session < 0 ? -1 : bytes.ReadInt32(start + session),
+                Float(bytes, start, progress), length, driving && (pit < 0 || bytes.ReadByte(start + pit) == 0));
             var frame = new LiveFrame(Float(bytes, start, speed) * 3.6, Float(bytes, start, rpm),
                 gear < 0 ? LiveFrame.NoGear : bytes.ReadInt32(start + gear), Float(bytes, start, gas), Float(bytes, start, brake),
-                1 - Float(bytes, start, clutch), Float(bytes, start, steer) * 180 / Math.PI, true);
+                1 - Float(bytes, start, clutch), Float(bytes, start, steer) * 180 / Math.PI, true, position);
             return bytes.ReadInt32(newest) == tick && bytes.ReadInt32(newest + 4) == start ? frame : null;
+        }
+
+        private void ReadLayout(MemoryMappedViewAccessor bytes)
+        {
+            int version = bytes.ReadInt32(12);
+            if (sessionInfoVersion == version) return;
+            layout = null;
+            length = 0;
+            int size = bytes.ReadInt32(16), offset = bytes.ReadInt32(20);
+            if (offset < 112 || size <= 0 || size > 8 * 1024 * 1024 || offset + (long)size > bytes.Capacity) return;
+            if (sessionInfo.Length < size) sessionInfo = new byte[size];
+            bytes.ReadArray(offset, sessionInfo, 0, size);
+            if (bytes.ReadInt32(12) != version) return;
+
+            int end = Array.IndexOf(sessionInfo, (byte)0, 0, size);
+            var info = IbtFile.ParseWeekendInfo(Encoding.UTF8.GetString(sessionInfo, 0, end < 0 ? size : end));
+            int id;
+            int.TryParse(TrackElevation.Field(info, "TrackID"), NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
+            layout = OfficialTrackMaps.PathForId(id) ?? TrackElevation.TrackKey(TrackElevation.Field(info, "TrackName"));
+            length = TrackElevation.NominalLength(info);
+            if (layout != null) sessionInfoVersion = version;
         }
 
         private void ReadColumns(MemoryMappedViewAccessor bytes, int table, int count, int width)
         {
-            speed = rpm = gear = gas = brake = clutch = steer = inCar = -1;
+            speed = rpm = gear = gas = brake = clutch = steer = inCar = progress = pit = session = -1;
             int rawGas = -1, rawBrake = -1, rawClutch = -1;
             for (int i = 0; i < count; i++)
             {
@@ -198,7 +252,9 @@ namespace LapDance
                 bytes.ReadArray(position + 16, nameBytes, 0, nameBytes.Length);
                 string name = Encoding.ASCII.GetString(nameBytes).TrimEnd('\0');
                 if (type == 1 && name == "IsOnTrackCar") inCar = offset;
+                else if (type == 1 && name == "OnPitRoad") pit = offset;
                 else if (type == 2 && name == "Gear") gear = offset;
+                else if (type == 2 && name == "SessionNum") session = offset;
                 else if (type == 4)
                 {
                     switch (name)
@@ -212,6 +268,7 @@ namespace LapDance
                         case "BrakeRaw": rawBrake = offset; break;
                         case "ClutchRaw": rawClutch = offset; break;
                         case "SteeringWheelAngle": steer = offset; break;
+                        case "LapDistPct": progress = offset; break;
                     }
                 }
             }
