@@ -23,7 +23,7 @@ namespace LapDance
         private readonly Queue<PendingCue> pendingCues = new Queue<PendingCue>();
         private ILiveSource source;
         private long lastFrame, nextOpen, soundReadyAt;
-        private bool visible;
+        private bool visible, overlayActive;
 
         internal RunFormat Game { get; private set; }
         internal LiveShare Share { get; private set; }
@@ -70,6 +70,13 @@ namespace LapDance
             UpdateTimer();
         }
 
+        internal void SetOverlayActive(bool active)
+        {
+            if (overlayActive == active) return;
+            overlayActive = active;
+            UpdateTimer();
+        }
+
         internal void Select(RunFormat game)
         {
             if (game == Game) return;
@@ -91,7 +98,7 @@ namespace LapDance
             if (Share == null)
             {
                 string packet = Current == null ? LiveFrame.Waiting(Game) : Current.Packet(Game);
-                Share = new LiveShare(LiveShare.DefaultPort, packet);
+                Share = new LiveShare(LiveShare.DefaultPort, packet, SlipPacket(Current));
             }
             else { Share.Dispose(); Share = null; }
             UpdateTimer();
@@ -100,7 +107,7 @@ namespace LapDance
 
         private void UpdateTimer()
         {
-            bool needed = visible || Share != null;
+            bool needed = visible || overlayActive || Share != null;
             if (!needed && timer.Enabled) Reset();
             timer.Enabled = needed;
         }
@@ -158,7 +165,7 @@ namespace LapDance
                     if (!Coaching.Observe(frame, now, due)) pendingCues.Clear();
                     foreach (PedalAction action in due) pendingCues.Enqueue(new PendingCue(action, now));
                 }
-                if (Share != null) Share.Publish(frame.Packet(Game));
+                if (Share != null) Share.Publish(frame.Packet(Game), SlipPacket(frame));
             }
             else if (Current != null && now - lastFrame > 1200)
             {
@@ -182,6 +189,11 @@ namespace LapDance
                 PlayTone(next.Action, now);
                 return;
             }
+        }
+
+        private string SlipPacket(LiveFrame frame)
+        {
+            return frame != null && frame.Slip.Supported ? frame.Packet(Game, true) : null;
         }
 
         private void PlayTone(PedalAction action, long now)
@@ -243,7 +255,7 @@ namespace LapDance
         private readonly LiveSession session;
         private readonly Label status, guide, udpLabel, shareText;
         private readonly NumericUpDown udpPort;
-        private readonly CapsuleButton games, address;
+        private readonly CapsuleButton games, address, slipButton;
         private readonly TextBox code;
         private readonly CapsuleButton shareButton;
         private readonly LiveDashboard dashboard;
@@ -259,7 +271,7 @@ namespace LapDance
         private string[] endpoints = new string[0];
         private string selectedEndpoint;
 
-        internal LivePanel(LiveSession session, Func<ContextMenuStrip> newMenu)
+        internal LivePanel(LiveSession session, Func<ContextMenuStrip> newMenu, Action configureOverlay)
         {
             this.session = session;
             Dock = DockStyle.Fill;
@@ -275,9 +287,11 @@ namespace LapDance
             Controls.Add(rows);
 
             var toolbar = new CardPanel(15, true, false) { Dock = DockStyle.Fill, BackColor = Theme.Surface,
-                ColumnCount = 2, RowCount = 1, Padding = new Padding(13, 10, 13, 8), Margin = new Padding(0, 0, 0, 5) };
+                ColumnCount = 3, RowCount = 1, Padding = new Padding(13, 10, 13, 8), Margin = new Padding(0, 0, 0, 5) };
+            toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 510));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 143));
             var choices = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
             choices.Controls.Add(LabelFor(Ui.T("Симулятор", "Simulator"), Theme.Text));
             games = MainForm.ActionButton("", 230);
@@ -296,11 +310,23 @@ namespace LapDance
                 BackColor = Theme.Plot, ForeColor = Theme.Text, Font = Theme.Font(10), Margin = new Padding(4, 2, 4, 2),
                 AccessibleName = Ui.T("UDP-порт симулятора", "Simulator UDP port") };
             choices.Controls.Add(udpPort);
+            slipButton = MainForm.ActionButton(Ui.T("Угол увода", "Slip angle"), 120);
+            slipButton.Click += delegate {
+                dashboard.ShowSlip = !dashboard.ShowSlip;
+                slipButton.Primary = dashboard.ShowSlip;
+                slipButton.Invalidate();
+                dashboard.Invalidate();
+            };
+            choices.Controls.Add(slipButton);
             toolbar.Controls.Add(choices, 0, 0);
             status = LabelFor("", Theme.Muted);
             status.Anchor = AnchorStyles.Right;
             status.Margin = new Padding(0, 0, 7, 0);
             toolbar.Controls.Add(status, 1, 0);
+            var overlay = MainForm.ActionButton(Ui.T("Оверлей", "Overlay"), 136, glyph: Glyph.Layers, surrounding: Theme.Surface);
+            overlay.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            overlay.Click += delegate { configureOverlay(); };
+            toolbar.Controls.Add(overlay, 2, 0);
             rows.Controls.Add(toolbar, 0, 0);
 
             guide = LabelFor("", Theme.Muted);
@@ -423,6 +449,7 @@ namespace LapDance
             bool iracing = session.Game == RunFormat.IRacing;
             brakeCard.Visible = iracing;
             brakeRow.Height = iracing ? CuePanelHeight : 0;
+            slipButton.Visible = iracing;
             bool usesUdp = LiveSources.DefaultPort(session.Game) != 0;
             udpPort.Visible = udpLabel.Visible = usesUdp;
             selecting = true;
@@ -884,6 +911,7 @@ namespace LapDance
     internal sealed class LiveDashboard : Control
     {
         internal const int HistoryMs = 8000;
+        internal bool ShowSlip { get; set; }
         private readonly LiveSession session;
         private readonly Font title = Theme.Font(14, true), valueFont = Theme.Font(31, true), labelFont = Theme.Font(10);
         private readonly Color gas = Theme.IsLight ? Color.FromArgb(35, 122, 65) : Color.FromArgb(111, 219, 145);
@@ -920,10 +948,20 @@ namespace LapDance
             var panel = new RectangleF(0, cardHeight + gap, Width - 1, Height - cardHeight - gap - 1);
             Card(g, panel);
             if (panel.Height < 72) return;
-            Theme.TextAt(g, Ui.T("Педали", "Pedals"), title, Theme.Text, 15, panel.Top + 9);
-            Legend(g, Ui.T("Газ", "Throttle"), sample == null ? double.NaN : sample.Gas, gas, panel.Top, (float)(Width * .35));
-            Legend(g, Ui.T("Тормоз", "Brake"), sample == null ? double.NaN : sample.Brake, Theme.Red, panel.Top, (float)(Width * .55));
-            Legend(g, Ui.T("Сцепление", "Clutch"), sample == null ? double.NaN : sample.Clutch, Theme.Blue, panel.Top, (float)(Width * .75));
+            bool slip = degrees && ShowSlip;
+            if (slip)
+            {
+                Theme.TextAt(g, Ui.T("Угол увода шин (оценка)", "Tyre slip angle (estimate)"), title, Theme.Text, 15, panel.Top + 9);
+                Legend(g, Ui.T("Передняя ось", "Front axle"), SlipNumber(SlipValue(sample, true)), Theme.Blue, panel.Top, Width * .45f);
+                Legend(g, Ui.T("Задняя ось", "Rear axle"), SlipNumber(SlipValue(sample, false)), Theme.Red, panel.Top, Width * .72f);
+            }
+            else
+            {
+                Theme.TextAt(g, Ui.T("Педали", "Pedals"), title, Theme.Text, 15, panel.Top + 9);
+                Legend(g, Ui.T("Газ", "Throttle"), Percent(sample == null ? double.NaN : sample.Gas), gas, panel.Top, Width * .35f);
+                Legend(g, Ui.T("Тормоз", "Brake"), Percent(sample == null ? double.NaN : sample.Brake), Theme.Red, panel.Top, Width * .55f);
+                Legend(g, Ui.T("Сцепление", "Clutch"), Percent(sample == null ? double.NaN : sample.Clutch), Theme.Blue, panel.Top, Width * .75f);
+            }
             RectangleF plot = RectangleF.FromLTRB(52, panel.Top + 46, panel.Right - 19, panel.Bottom - 28);
             if (plot.Height < 12) return;
             using (var bg = new SolidBrush(Theme.Plot)) g.FillRectangle(bg, plot);
@@ -936,36 +974,58 @@ namespace LapDance
                     g.DrawLine(pen, plot.Left, y, plot.Right, y);
                 }
             }
-            Theme.TextAt(g, "100%", labelFont, Theme.Muted, 12, plot.Top - 7);
-            Theme.TextAt(g, "0%", labelFont, Theme.Muted, 19, plot.Bottom - 15);
+            Theme.TextAt(g, slip ? "+20°" : "100%", labelFont, Theme.Muted, 12, plot.Top - 7);
+            Theme.TextAt(g, slip ? "−20°" : "0%", labelFont, Theme.Muted, 12, plot.Bottom - 15);
+            if (slip) Theme.TextAt(g, "0°", labelFont, Theme.Muted, 19, plot.Top + plot.Height / 2 - 7);
             Theme.TextAt(g, Ui.T("−8 с", "−8 s"), labelFont, Theme.Muted, plot.Left, plot.Bottom + 5);
             Theme.TextAt(g, Ui.T("Сейчас", "Now"), labelFont, Theme.Muted, plot.Right - 51, plot.Bottom + 5);
             long now = session.Now;
             GraphicsState clip = g.Save();
             g.SetClip(plot);
-            Series(g, plot, now, gas, samplePoint => samplePoint.Gas);
-            Series(g, plot, now, Theme.Red, samplePoint => samplePoint.Brake);
-            Series(g, plot, now, Theme.Blue, samplePoint => samplePoint.Clutch);
+            if (slip)
+            {
+                Series(g, plot, now, Theme.Blue, frame => .5 + SlipValue(frame, true) / 40);
+                Series(g, plot, now, Theme.Red, frame => .5 + SlipValue(frame, false) / 40);
+                if (sample == null || !sample.Slip.Supported)
+                    Theme.TextAt(g, Ui.T("Доступно в заезде на Global Mazda MX-5 Cup", "Available while driving the Global Mazda MX-5 Cup"),
+                        labelFont, Theme.Muted, plot.Left + 12, plot.Top + 12);
+            }
+            else
+            {
+                Series(g, plot, now, gas, frame => frame.Gas);
+                Series(g, plot, now, Theme.Red, frame => frame.Brake);
+                Series(g, plot, now, Theme.Blue, frame => frame.Clutch);
+            }
             g.Restore(clip);
         }
 
         private void Series(Graphics g, RectangleF plot, long now, Color ink, Func<LiveFrame, double> channel)
         {
             line.Clear();
-            foreach (LiveSession.HistoryPoint point in session.History)
+            using (var pen = Theme.TrackPen(ink, 1.9f))
             {
-                double v = channel(point.Frame);
-                if (!double.IsNaN(v)) line.Add(new PointF(plot.Right - plot.Width * (now - point.Time) / HistoryMs,
-                    plot.Bottom - plot.Height * (float)v));
+                long previous = 0;
+                foreach (LiveSession.HistoryPoint point in session.History)
+                {
+                    double v = channel(point.Frame);
+                    if (double.IsNaN(v) || point.Time - previous >= 300)
+                    {
+                        if (line.Count >= 2) g.DrawLines(pen, line.ToArray());
+                        line.Clear();
+                    }
+                    if (!double.IsNaN(v))
+                        line.Add(new PointF(plot.Right - plot.Width * (now - point.Time) / HistoryMs,
+                            plot.Bottom - plot.Height * (float)v));
+                    previous = point.Time;
+                }
+                if (line.Count >= 2) g.DrawLines(pen, line.ToArray());
             }
-            if (line.Count >= 2)
-                using (var pen = Theme.TrackPen(ink, 1.9f)) g.DrawLines(pen, line.ToArray());
         }
 
-        private void Legend(Graphics g, string name, double value, Color ink, float top, float x)
+        private void Legend(Graphics g, string name, string value, Color ink, float top, float x)
         {
             using (var brush = new SolidBrush(ink)) g.FillEllipse(brush, x, top + 16, 8, 8);
-            Theme.TextAt(g, name + "  " + Number(value * 100) + (double.IsNaN(value) ? "" : "%"), labelFont,
+            Theme.TextAt(g, name + "  " + value, labelFont,
                 Theme.Text, x + 13, top + 11);
         }
 
@@ -986,6 +1046,12 @@ namespace LapDance
         }
 
         private static string Number(double value) { return double.IsNaN(value) ? "—" : value.ToString("0", Ui.Culture); }
+        private static string Percent(double value) { return double.IsNaN(value) ? "—" : Number(value * 100) + "%"; }
+        private static string SlipNumber(double value) { return double.IsNaN(value) ? "—" : value.ToString("+0.0;-0.0;0.0", Ui.Culture) + "°"; }
+        private static double SlipValue(LiveFrame frame, bool front)
+        {
+            return frame == null || !frame.Slip.Supported ? double.NaN : front ? frame.Slip.Front : frame.Slip.Rear;
+        }
         private static string Gear(int gear) { return gear == LiveFrame.NoGear ? "—" : gear == -1 ? "R" : gear == 0 ? "N" : gear.ToString(Ui.Culture); }
 
         protected override void Dispose(bool disposing)

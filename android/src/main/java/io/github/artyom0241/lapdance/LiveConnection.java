@@ -31,14 +31,19 @@ final class LiveConnection {
     static final class Frame {
         final int game,gear;
         final double speed,rpm,gas,brake,clutch,steering;
+        final boolean axleSlip;
+        final double frontSlip,rearSlip;
         private Frame(JSONArray data) throws JSONException {
             game=data.getInt(0);
-            if (data.length()!=8 || game<0 || game>=GAMES.length) throw new JSONException("Unknown telemetry packet");
+            axleSlip=data.length()==10 && game==0;
+            if ((!axleSlip && data.length()!=8) || game<0 || game>=GAMES.length) throw new JSONException("Unknown telemetry packet");
             speed=number(data,1,0,1000); rpm=number(data,2,0,50000);
             double selected=number(data,3,-1,14);
             gear=Double.isNaN(selected) || selected!=Math.rint(selected) ? NO_GEAR : (int)selected;
             gas=number(data,4,0,1); brake=number(data,5,0,1); clutch=number(data,6,0,1);
             steering=number(data,7,game==0 ? -1500 : -1.02,game==0 ? 1500 : 1.02);
+            frontSlip=axleSlip ? number(data,8,-180,180) : Double.NaN;
+            rearSlip=axleSlip ? number(data,9,-90,90) : Double.NaN;
         }
         String simulator() { return GAMES[game]; }
         boolean receiving() { return Double.isFinite(speed) || Double.isFinite(rpm); }
@@ -67,25 +72,41 @@ final class LiveConnection {
     }
 
     private void receive(Socket peer,InetSocketAddress endpoint,String code,int id) {
-        try (Socket active=peer) {
-            active.connect(endpoint,4000);
-            active.setSoTimeout(4000);
-            active.setTcpNoDelay(true);
-            active.getOutputStream().write(("LL1 "+code+"\n").getBytes(StandardCharsets.US_ASCII));
-            try (InputStream input=new BufferedInputStream(active.getInputStream(),1024)) {
-                String reply=line(input,16);
-                if ("ERR".equals(reply)) { post(id,State.REJECTED,null); return; }
-                if (!"OK".equals(reply)) throw new IOException("Unknown live response");
-                post(id,State.CONNECTED,null);
-                for (;;) {
-                    Frame next=new Frame(new JSONArray(line(input,256)));
-                    if (!post(id,State.CONNECTED,next)) return;
-                }
+        try {
+            if (receiveProtocol(peer,endpoint,code,id,true)) return;
+            Socket legacy;
+            synchronized (this) {
+                if (id!=connection) return;
+                legacy=new Socket();
+                socket=legacy;
             }
+            receiveProtocol(legacy,endpoint,code,id,false);
         } catch (IOException | JSONException failure) {
             post(id,State.LOST,null);
         } finally {
             synchronized (this) { if (id==connection) socket=null; }
+        }
+    }
+
+    // Older Windows builds reject the newer hello, then accept the original one.
+    private boolean receiveProtocol(Socket peer,InetSocketAddress endpoint,String code,int id,boolean slip)
+            throws IOException,JSONException {
+        try (Socket active=peer) {
+            active.connect(endpoint,4000);
+            active.setSoTimeout(4000);
+            active.setTcpNoDelay(true);
+            active.getOutputStream().write(((slip ? "LL2 " : "LL1 ")+code+"\n").getBytes(StandardCharsets.US_ASCII));
+            try (InputStream input=new BufferedInputStream(active.getInputStream(),1024)) {
+                String reply=line(input,16);
+                if ("ERR".equals(reply) && slip) return false;
+                if ("DENIED".equals(reply) || "ERR".equals(reply)) { post(id,State.REJECTED,null); return true; }
+                if (!"OK".equals(reply)) throw new IOException("Unknown live response");
+                if (!post(id,State.CONNECTED,null)) return true;
+                for (;;) {
+                    Frame next=new Frame(new JSONArray(line(input,256)));
+                    if (!post(id,State.CONNECTED,next)) return true;
+                }
+            }
         }
     }
 

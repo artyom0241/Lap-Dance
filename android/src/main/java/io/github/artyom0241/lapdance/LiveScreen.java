@@ -32,10 +32,12 @@ final class LiveScreen extends ScrollView {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final int gasColor,brakeColor,clutchColor;
     private final EditText address,code;
-    private final LinearLayout setup;
+    private final LinearLayout setup,slipCard;
     private final TextView button,status,game,steeringLabel;
     private final TextView[] values=new TextView[4],pedals=new TextView[3];
-    private final Trace trace;
+    private final TextView frontSlip,rearSlip;
+    private final Trace trace,slipTrace;
+    private final ArrayDeque<Sample> samples=new ArrayDeque<>();
     private boolean locked;
     private int lastGame=-1;
     private LiveConnection.Snapshot last;
@@ -107,6 +109,19 @@ final class LiveScreen extends ScrollView {
         add(readings,controlsRow,6);
         add(page,readings,8);
 
+        slipCard=card();
+        slipCard.addView(label(t("Угол увода шин (оценка)","Tyre slip angle (estimate)"),18,colors.ink,true));
+        LinearLayout slipLegend=row();
+        frontSlip=label("",12,colors.blue,true);
+        rearSlip=label("",12,colors.red,true);
+        slipLegend.addView(frontSlip,new LinearLayout.LayoutParams(0,-2,1));
+        slipLegend.addView(rearSlip,new LinearLayout.LayoutParams(0,-2,1));
+        add(slipCard,slipLegend,8);
+        slipTrace=new Trace(context,true);
+        addTrace(slipCard,slipTrace);
+        slipCard.setVisibility(GONE);
+        add(page,slipCard,8);
+
         LinearLayout input=card();
         input.addView(label(t("Педали","Pedals"),18,colors.ink,true));
         LinearLayout legend=row();
@@ -116,10 +131,8 @@ final class LiveScreen extends ScrollView {
             legend.addView(pedals[i],new LinearLayout.LayoutParams(0,-2,1));
         }
         add(input,legend,8);
-        trace=new Trace(context);
-        LinearLayout.LayoutParams chart=new LinearLayout.LayoutParams(-1,dp(144));
-        chart.topMargin=dp(7);
-        input.addView(trace,chart);
+        trace=new Trace(context,false);
+        addTrace(input,trace);
         add(page,input,8);
         page.requestFocus();
         showSnapshot();
@@ -195,9 +208,20 @@ final class LiveScreen extends ScrollView {
         set(pedals[0],t("Газ ","Throttle ")+percent(receiving ? frame.gas : Double.NaN));
         set(pedals[1],t("Тормоз ","Brake ")+percent(receiving ? frame.brake : Double.NaN));
         set(pedals[2],t("Сцепление ","Clutch ")+percent(receiving ? frame.clutch : Double.NaN));
-        if (simulator!=lastGame || !receiving) trace.samples.clear();
+        int slipVisibility=receiving && frame.axleSlip ? VISIBLE : GONE;
+        if (slipCard.getVisibility()!=slipVisibility) slipCard.setVisibility(slipVisibility);
+        if (slipVisibility==VISIBLE) {
+            set(frontSlip,t("Передняя ось ","Front axle ")+angle(frame.frontSlip));
+            set(rearSlip,t("Задняя ось ","Rear axle ")+angle(frame.rearSlip));
+            slipTrace.invalidate();
+        }
+        if (simulator!=lastGame || !receiving) samples.clear();
         lastGame=simulator;
-        if (receiving) trace.add(frame);
+        if (receiving) {
+            long now=SystemClock.elapsedRealtime();
+            samples.add(new Sample(now,frame));
+            while (now-samples.peekFirst().time>Trace.WINDOW) samples.removeFirst();
+        }
         trace.invalidate();
     }
 
@@ -209,6 +233,10 @@ final class LiveScreen extends ScrollView {
 
     private String percent(double value) {
         return Double.isFinite(value) ? numbers.value(value*100,0)+"%" : "—";
+    }
+
+    private String angle(double value) {
+        return Double.isFinite(value) ? numbers.signed(value,1)+"°" : "—";
     }
 
     private TextView metric(LinearLayout row,int index,String title) {
@@ -261,6 +289,11 @@ final class LiveScreen extends ScrollView {
         layout.topMargin=dp(gap);
         parent.addView(child,layout);
     }
+    private void addTrace(LinearLayout parent,Trace view) {
+        LinearLayout.LayoutParams chart=new LinearLayout.LayoutParams(-1,dp(144));
+        chart.topMargin=dp(7);
+        parent.addView(view,chart);
+    }
     private GradientDrawable shape(int fill,int outline) {
         GradientDrawable shape=new GradientDrawable();
         shape.setColor(fill);
@@ -285,19 +318,19 @@ final class LiveScreen extends ScrollView {
 
     private final class Trace extends View {
         private static final long WINDOW=8000;
-        final ArrayDeque<Sample> samples=new ArrayDeque<>();
-        private final int[] hues={gasColor,brakeColor,clutchColor};
+        private final boolean slip;
+        private final int[] hues;
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path line=new Path();
-        Trace(Context context) { super(context); setBackground(shape(colors.plot,colors.border)); }
-        void add(LiveConnection.Frame frame) {
-            long now=SystemClock.elapsedRealtime();
-            samples.add(new Sample(now,frame));
-            while (now-samples.peekFirst().time>WINDOW) samples.removeFirst();
+        Trace(Context context,boolean slip) {
+            super(context);
+            this.slip=slip;
+            hues=slip ? new int[]{colors.blue,colors.red} : new int[]{gasColor,brakeColor,clutchColor};
+            setBackground(shape(colors.plot,colors.border));
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float left=dp(9),top=dp(9),right=getWidth()-dp(9),bottom=getHeight()-dp(21);
+            float left=dp(slip ? 33 : 9),top=dp(9),right=getWidth()-dp(9),bottom=getHeight()-dp(21);
             paint.setStyle(Paint.Style.FILL);
             paint.setStrokeWidth(dp(1));
             paint.setColor(colors.grid);
@@ -309,11 +342,18 @@ final class LiveScreen extends ScrollView {
             }
             paint.setColor(colors.muted);
             paint.setTextSize(dp(10));
+            if (slip) {
+                canvas.drawText("+20°",dp(4),top+dp(6),paint);
+                canvas.drawText("0°",dp(9),(top+bottom)/2+dp(3),paint);
+                canvas.drawText("−20°",dp(4),bottom,paint);
+            }
             canvas.drawText(t("−8 с","−8 s"),left,getHeight()-dp(6),paint);
             String now=t("Сейчас","Now");
             canvas.drawText(now,right-paint.measureText(now),getHeight()-dp(6),paint);
             if (samples.isEmpty()) return;
             long end=samples.peekLast().time;
+            canvas.save();
+            canvas.clipRect(left,top,right,bottom);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(dp(2));
             for (int i=0;i<hues.length;i++) {
@@ -321,7 +361,7 @@ final class LiveScreen extends ScrollView {
                 boolean drawing=false;
                 long previous=0;
                 for (Sample sample:samples) {
-                    double value=i==0 ? sample.frame.gas : i==1 ? sample.frame.brake : sample.frame.clutch;
+                    double value=traceValue(sample.frame,i);
                     if (!Double.isFinite(value)) { drawing=false; continue; }
                     float x=right-(right-left)*(end-sample.time)/WINDOW;
                     float y=bottom-(bottom-top)*(float)value;
@@ -332,6 +372,12 @@ final class LiveScreen extends ScrollView {
                 paint.setColor(hues[i]);
                 canvas.drawPath(line,paint);
             }
+            canvas.restore();
+        }
+
+        private double traceValue(LiveConnection.Frame frame,int channel) {
+            if (slip) return .5+(channel==0 ? frame.frontSlip : frame.rearSlip)/40;
+            return channel==0 ? frame.gas : channel==1 ? frame.brake : frame.clutch;
         }
     }
 }

@@ -31,12 +31,14 @@ namespace LapDance
         internal readonly double Speed, Rpm, Gas, Brake, Clutch, Steering;
         internal readonly int Gear;
         internal readonly LiveLapPosition Position;
+        internal readonly AxleSlip Slip;
         internal const int NoGear = int.MinValue;
 
         internal LiveFrame(double speed, double rpm, int gear, double gas, double brake, double clutch, double steering,
-            bool steeringInDegrees, LiveLapPosition position = default(LiveLapPosition))
+            bool steeringInDegrees, LiveLapPosition position = default(LiveLapPosition), AxleSlip slip = default(AxleSlip))
         {
             Position = position;
+            Slip = slip;
             Speed = Number(Math.Abs(speed), 0, 1000);
             Rpm = Number(rpm, 0, 50000);
             Gear = gear >= -1 && gear <= 14 ? gear : NoGear;
@@ -54,11 +56,12 @@ namespace LapDance
             return value >= -.02 && value <= 1.02 ? Values.Clamp(value, 0, 1) : double.NaN;
         }
 
-        internal string Packet(RunFormat game)
+        internal string Packet(RunFormat game, bool includeSlip = false)
         {
+            string slip = includeSlip && Slip.Supported ? "," + Number(Slip.Front) + "," + Number(Slip.Rear) : "";
             return "[" + ((int)game).ToString(CultureInfo.InvariantCulture) + "," + Number(Speed) + "," + Number(Rpm) + "," +
                 (Gear == NoGear ? "null" : Gear.ToString(CultureInfo.InvariantCulture)) + "," + Number(Gas) + "," + Number(Brake) + "," +
-                Number(Clutch) + "," + Number(Steering) + "]\n";
+                Number(Clutch) + "," + Number(Steering) + slip + "]\n";
         }
 
         internal static string Waiting(RunFormat game)
@@ -69,6 +72,37 @@ namespace LapDance
         private static string Number(double value)
         {
             return double.IsNaN(value) ? "null" : value.ToString("0.####", CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal struct AxleSlip
+    {
+        // The iRacing MX-5 wheelbase is 2311 mm. Use the nominal weight split of
+        // its fixed setup and Mazda's production ND rack ratio as estimates.
+        private const double Wheelbase = 2.311, FrontWeightShare = .528, SteeringRatio = 15.5;
+        private const double Degrees = 180 / Math.PI;
+        internal readonly bool Supported;
+        internal readonly double Front, Rear;
+
+        private AxleSlip(double front, double rear)
+        {
+            Supported = true;
+            Front = front;
+            Rear = rear;
+        }
+
+        internal static AxleSlip MazdaMx5(double forward, double lateral, double yawRate, double steeringWheel)
+        {
+            if (!(forward >= 3 && forward <= 100 && Math.Abs(lateral) <= 100 && Math.Abs(yawRate) <= 10))
+                return new AxleSlip(double.NaN, double.NaN);
+
+            // Bicycle model. The yaw term transports velocity to each axle's
+            // center before comparing its direction with the wheel heading.
+            double frontDirection = Math.Atan2(lateral + yawRate * Wheelbase * (1 - FrontWeightShare), forward);
+            double rearDirection = Math.Atan2(lateral - yawRate * Wheelbase * FrontWeightShare, forward);
+            double front = Math.Abs(steeringWheel) <= 16
+                ? (steeringWheel / SteeringRatio - frontDirection) * Degrees : double.NaN;
+            return new AxleSlip(front, -rearDirection * Degrees);
         }
     }
 
@@ -172,11 +206,12 @@ namespace LapDance
     {
         private readonly byte[] nameBytes = new byte[32];
         private int variableOffset, variableCount, stride;
-        private int speed, rpm, gear, gas, brake, clutch, steer, inCar, progress, pit, session;
+        private int speed, rpm, gear, gas, brake, clutch, steer, inCar, progress, pit, session, velocityX, velocityY, yawRate;
         private int? sessionInfoVersion;
         private byte[] sessionInfo = new byte[0];
         private string layout;
         private double length;
+        private bool mazdaMx5;
 
         internal IRacingLive() : base(@"Local\IRSDKMemMapFileName") { }
 
@@ -186,6 +221,7 @@ namespace LapDance
             sessionInfoVersion = null;
             layout = null;
             length = 0;
+            mazdaMx5 = false;
         }
 
         protected override LiveFrame ReadPage(MemoryMappedViewAccessor bytes, out int tick)
@@ -210,21 +246,26 @@ namespace LapDance
             if (start < 112 || start + (long)stride > bytes.Capacity) return null;
             bool driving = inCar >= 0 && bytes.ReadByte(start + inCar) != 0;
             if (inCar >= 0 && !driving) return null;
-            ReadLayout(bytes);
+            ReadSessionInfo(bytes);
             var position = new LiveLapPosition(layout, session < 0 ? -1 : bytes.ReadInt32(start + session),
                 Float(bytes, start, progress), length, driving && (pit < 0 || bytes.ReadByte(start + pit) == 0));
+            double steering = Float(bytes, start, steer);
+            AxleSlip slip = mazdaMx5
+                ? AxleSlip.MazdaMx5(Float(bytes, start, velocityX), Float(bytes, start, velocityY), Float(bytes, start, yawRate), steering)
+                : default(AxleSlip);
             var frame = new LiveFrame(Float(bytes, start, speed) * 3.6, Float(bytes, start, rpm),
                 gear < 0 ? LiveFrame.NoGear : bytes.ReadInt32(start + gear), Float(bytes, start, gas), Float(bytes, start, brake),
-                1 - Float(bytes, start, clutch), Float(bytes, start, steer) * 180 / Math.PI, true, position);
+                1 - Float(bytes, start, clutch), steering * 180 / Math.PI, true, position, slip);
             return bytes.ReadInt32(newest) == tick && bytes.ReadInt32(newest + 4) == start ? frame : null;
         }
 
-        private void ReadLayout(MemoryMappedViewAccessor bytes)
+        private void ReadSessionInfo(MemoryMappedViewAccessor bytes)
         {
             int version = bytes.ReadInt32(12);
             if (sessionInfoVersion == version) return;
             layout = null;
             length = 0;
+            mazdaMx5 = false;
             int size = bytes.ReadInt32(16), offset = bytes.ReadInt32(20);
             if (offset < 112 || size <= 0 || size > 8 * 1024 * 1024 || offset + (long)size > bytes.Capacity) return;
             if (sessionInfo.Length < size) sessionInfo = new byte[size];
@@ -232,17 +273,49 @@ namespace LapDance
             if (bytes.ReadInt32(12) != version) return;
 
             int end = Array.IndexOf(sessionInfo, (byte)0, 0, size);
-            var info = IbtFile.ParseWeekendInfo(Encoding.UTF8.GetString(sessionInfo, 0, end < 0 ? size : end));
+            string yaml = Encoding.UTF8.GetString(sessionInfo, 0, end < 0 ? size : end);
+            var info = IbtFile.ParseWeekendInfo(yaml);
             int id;
             int.TryParse(TrackElevation.Field(info, "TrackID"), NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
             layout = OfficialTrackMaps.PathForId(id) ?? TrackElevation.TrackKey(TrackElevation.Field(info, "TrackName"));
             length = TrackElevation.NominalLength(info);
+            mazdaMx5 = IsMazdaMx5(yaml);
             if (layout != null) sessionInfoVersion = version;
+        }
+
+        private static bool IsMazdaMx5(string yaml)
+        {
+            using (var rows = new StringReader(yaml))
+            {
+                string line;
+                while ((line = rows.ReadLine()) != null && line.TrimEnd() != "DriverInfo:") { }
+                int player = -1, car = -1;
+                while ((line = rows.ReadLine()) != null)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    if (!char.IsWhiteSpace(line[0])) break;
+                    string field = line.Trim();
+                    if (field.StartsWith("DriverCarIdx:", StringComparison.Ordinal))
+                    {
+                        if (!int.TryParse(field.Substring(13), NumberStyles.Integer, CultureInfo.InvariantCulture, out player))
+                            return false;
+                    }
+                    else if (field.StartsWith("- CarIdx:", StringComparison.Ordinal))
+                    {
+                        if (!int.TryParse(field.Substring(9), NumberStyles.Integer, CultureInfo.InvariantCulture, out car))
+                            car = -1;
+                    }
+                    else if (player >= 0 && car == player && field.StartsWith("CarID:", StringComparison.Ordinal))
+                        return field.Substring(6).Trim() == "67"; // Global Mazda MX-5 Cup (mx5/mx52016).
+                }
+            }
+            return false;
         }
 
         private void ReadColumns(MemoryMappedViewAccessor bytes, int table, int count, int width)
         {
             speed = rpm = gear = gas = brake = clutch = steer = inCar = progress = pit = session = -1;
+            velocityX = velocityY = yawRate = -1;
             int rawGas = -1, rawBrake = -1, rawClutch = -1;
             for (int i = 0; i < count; i++)
             {
@@ -268,6 +341,9 @@ namespace LapDance
                         case "BrakeRaw": rawBrake = offset; break;
                         case "ClutchRaw": rawClutch = offset; break;
                         case "SteeringWheelAngle": steer = offset; break;
+                        case "VelocityX": velocityX = offset; break;
+                        case "VelocityY": velocityY = offset; break;
+                        case "YawRate": yawRate = offset; break;
                         case "LapDistPct": progress = offset; break;
                     }
                 }

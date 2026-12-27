@@ -57,9 +57,13 @@ For live iRacing pedal cues on Windows, choose a reference BLAP for the current 
 
 To use an Android phone or tablet as a dashboard, put both devices on the same local network. In Windows **Live**, choose **Connect a device**. In Android **Live**, enter the PC address and six-digit code shown on Windows. The PC continues sharing when you switch tabs.
 
+For iRacing on Windows, **Live → Overlay** can show selected telemetry on the monitor or in a Pimax OpenXR headset. Enable **In headset (Pimax OpenXR)** before starting iRacing in OpenXR. In **VR panels**, choose one open Windows app to mirror it alongside telemetry. In the headset, hold **Ctrl** and drag the center of a panel to move it or pull an edge or corner to resize it. Use **Ctrl + F8** to center the visible panels, or change the key in **VR panels**.
+
+Live front and rear slip-angle estimates are available for the iRacing Global Mazda MX-5 Cup, including on the paired Android dashboard. **Slip angle colors** sets the two color thresholds for the Windows overlays.
+
 ## Build from source
 
-- **Windows** · Run `./build.ps1` in PowerShell with .NET Framework 4.5 or later installed. The script builds the EXE and its update checksum.
+- **Windows** · Run `./build.ps1` in PowerShell with .NET Framework 4.5 or later, Visual Studio x64 C++ Build Tools and the Windows SDK installed. The script builds the EXE with the bundled OpenXR layer and writes its update checksum. Use `./build.ps1 -WithoutOpenXR` for a desktop-only build that only needs the .NET Framework compiler.
 - **Android** · Open `android` in Android Studio, or use the PowerShell build script with JDK 17 and Android SDK 35. [Android build instructions](android/README.md#build-from-source)
 
 ## Format references and map credits

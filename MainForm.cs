@@ -8,7 +8,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Lap Dance")]
 [assembly: System.Reflection.AssemblyProduct("Lap Dance")]
 [assembly: System.Reflection.AssemblyDescription("Sim racing telemetry and replay analysis")]
-[assembly: System.Reflection.AssemblyVersion("1.12.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.13.0.0")]
 
 namespace LapDance
 {
@@ -21,6 +21,7 @@ namespace LapDance
         private readonly ElevationProfiles profiles;
         private TrackElevation activeElevation;
         private readonly LiveSession liveSession;
+        private readonly LiveOverlay liveOverlay;
         private readonly Session session;
         private readonly MapView map;
         private readonly ChartView chart, comparisonCharts;
@@ -56,6 +57,7 @@ namespace LapDance
             session = new Session(this);
             preferences = new Preferences(persistent);
             liveSession = new LiveSession(preferences);
+            liveOverlay = new LiveOverlay(liveSession, preferences);
             string trackProfiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LapDance", "TrackProfiles");
             profiles = profileStore ?? new ElevationProfiles(trackProfiles);
             Ui.English = preferences.English;
@@ -284,7 +286,7 @@ namespace LapDance
             if (faqPage != null) faqPage.Visible = false;
             if (livePage == null)
             {
-                livePage = new LivePanel(liveSession, NewMenu);
+                livePage = new LivePanel(liveSession, NewMenu, delegate { liveOverlay.Configure(this); });
                 stage.Controls.Add(livePage);
             }
             comparisonPage.Visible = false;
@@ -560,6 +562,7 @@ namespace LapDance
             if (light) preferences.LightPalette = selected;
             else preferences.DarkPalette = selected;
             Theme.Apply(light, preferences.CurrentPalette);
+            liveOverlay.AppearanceChanged();
             preferences.Save();
             RebuildUi();
         }
@@ -1082,7 +1085,7 @@ namespace LapDance
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { liveSession.Dispose(); tips.Dispose(); session.Dispose(); }
+            if (disposing) { liveOverlay.Dispose(); liveSession.Dispose(); tips.Dispose(); session.Dispose(); }
             base.Dispose(disposing);
         }
 

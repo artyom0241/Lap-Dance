@@ -21,7 +21,7 @@ namespace LapDance
         private readonly List<UnicastIPAddressInformation> interfaces;
         private readonly HashSet<TcpClient> clients = new HashSet<TcpClient>();
         private volatile bool disposed;
-        private volatile byte[] packet;
+        private volatile Broadcast packet;
         private int viewers;
 
         internal readonly string Code;
@@ -29,11 +29,11 @@ namespace LapDance
         internal bool Running { get { return !disposed; } }
         internal int Viewers { get { return Volatile.Read(ref viewers); } }
 
-        internal LiveShare(int port, string initialPacket)
+        internal LiveShare(int port, string initialPacket, string initialSlipPacket = null)
         {
             interfaces = ReadInterfaces();
             Code = PairingCode();
-            Publish(initialPacket);
+            Publish(initialPacket, initialSlipPacket);
             listener = new TcpListener(IPAddress.Any, port);
             listener.ExclusiveAddressUse = true;
             listener.Start(MaxClients);
@@ -49,7 +49,7 @@ namespace LapDance
             return addresses.ToArray();
         }
 
-        internal void Publish(string line) { packet = Encoding.ASCII.GetBytes(line); }
+        internal void Publish(string line, string slipLine = null) { packet = new Broadcast(line, slipLine); }
 
         private async Task Accept()
         {
@@ -84,12 +84,14 @@ namespace LapDance
                 client.ReceiveTimeout = 1500;
                 using (NetworkStream stream = client.GetStream())
                 {
-                    if (ReadHello(stream) != "LL1 " + Code)
+                    string hello = ReadHello(stream);
+                    bool slip = hello == "LL2 " + Code;
+                    if (!slip && hello != "LL1 " + Code)
                     {
                         if (!disposed)
                         {
                             Thread.Sleep(400);
-                            Write(stream, "ERR\n");
+                            Write(stream, hello != null && hello.StartsWith("LL2 ", StringComparison.Ordinal) ? "DENIED\n" : "ERR\n");
                         }
                         return;
                     }
@@ -98,7 +100,8 @@ namespace LapDance
                     paired = true;
                     while (!disposed)
                     {
-                        byte[] data = packet;
+                        Broadcast current = packet;
+                        byte[] data = slip ? current.WithSlip : current.Legacy;
                         stream.Write(data, 0, data.Length);
                         Thread.Sleep(40);
                     }
@@ -112,6 +115,17 @@ namespace LapDance
                 if (paired) Interlocked.Decrement(ref viewers);
                 lock (clients) clients.Remove(client);
                 client.Close();
+            }
+        }
+
+        private sealed class Broadcast
+        {
+            internal readonly byte[] Legacy, WithSlip;
+
+            internal Broadcast(string line, string slipLine)
+            {
+                Legacy = Encoding.ASCII.GetBytes(line);
+                WithSlip = slipLine == null ? Legacy : Encoding.ASCII.GetBytes(slipLine);
             }
         }
 

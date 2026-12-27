@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Lap Dance Overlay</title>
+  <style>
+    :root { color-scheme: dark; --columns: 2; --opacity: .85; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: transparent; color: #f4f6fa; font: 500 14px 'Segoe UI', sans-serif; }
+    main { width: 100%; padding: 8px; border-radius: 15px; background: #0f131a; opacity: var(--opacity); }
+    #metrics { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 8px; }
+    section { height: 68px; min-width: 0; padding: 7px 11px; border-radius: 10px; border: 1px solid #334057; background: rgb(28 35 46 / 70%); }
+    .label { display: block; color: #b6c4d8; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reading { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; white-space: nowrap; }
+    .value { font-size: 26px; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .unit, #status { color: #b6c4d8; font-size: 12px; }
+    [data-tone="front"] .value { color: #82b5ff; }
+    [data-tone="brake"] .value { color: #ff8396; }
+    [data-tone="gas"] .value { color: #91e8a6; }
+    #status { height: 27px; margin: 0; padding: 8px 5px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="metrics" aria-label="Telemetry"></div>
+    <p id="status">Lap Dance</p>
+  </main>
+  <script>
+    const metrics = document.getElementById('metrics');
+    const status = document.getElementById('status');
+    const tiles = [];
+    let pixelSize = '';
+    let layout = '';
+    let offline = 'Waiting for Lap Dance';
+
+    function span(className) {
+      const item = document.createElement('span');
+      item.className = className;
+      return item;
+    }
+
+    function setText(element, text) {
+      if (element.textContent !== text) element.textContent = text;
+    }
+
+    function show(snapshot) {
+      const { Readings, Columns, Status, Offline, Opacity } = snapshot;
+      const nextLayout = JSON.stringify(Readings.map(({ Label, Tone }) => [Label, Tone]));
+      if (layout !== nextLayout) {
+        layout = nextLayout;
+        metrics.replaceChildren();
+        tiles.length = 0;
+        for (const reading of Readings) {
+          const tile = document.createElement('section');
+          tile.dataset.tone = reading.Tone;
+          const label = span('label');
+          label.textContent = reading.Label;
+          const row = span('reading');
+          const value = span('value');
+          const unit = span('unit');
+          row.append(value, unit);
+          tile.append(label, row);
+          metrics.append(tile);
+          tiles.push({ value, unit });
+        }
+        document.documentElement.style.setProperty('--columns', Columns);
+      }
+      const opacity = String(Opacity / 100);
+      if (document.documentElement.style.getPropertyValue('--opacity') !== opacity)
+        document.documentElement.style.setProperty('--opacity', opacity);
+      Readings.forEach(({ Value, Unit, Tint }, i) => {
+        setText(tiles[i].value, Value);
+        setText(tiles[i].unit, Unit);
+        if (tiles[i].tint !== Tint) {
+          tiles[i].value.style.color = Tint;
+          tiles[i].tint = Tint;
+        }
+      });
+      setText(status, Status);
+      offline = Offline;
+      const rows = Math.ceil(Readings.length / Columns);
+      const width = 16 + Columns * 170 + (Columns - 1) * 8;
+      const height = 43 + rows * 68 + (rows - 1) * 8;
+      const size = width + 'x' + height;
+      if (pixelSize !== size) {
+        const receiver = window.OpenKneeboard;
+        if (receiver?.SetPreferredPixelSize)
+          Promise.resolve(receiver.SetPreferredPixelSize(width, height)).catch(() => {});
+        pixelSize = size;
+      }
+    }
+
+    async function poll() {
+      const signal = new AbortController();
+      const timeout = setTimeout(() => signal.abort(), 1000);
+      try {
+        const response = await fetch('/state.json', { cache: 'no-store', signal: signal.signal });
+        if (!response.ok) throw new Error('Telemetry unavailable');
+        show(await response.json());
+      } catch {
+        setText(status, offline);
+        for (const tile of tiles) {
+          setText(tile.value, '—');
+          setText(tile.unit, '');
+        }
+      } finally {
+        clearTimeout(timeout);
+        setTimeout(poll, 80);
+      }
+    }
+
+    poll();
+  </script>
+</body>
+</html>
