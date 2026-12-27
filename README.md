@@ -6,7 +6,7 @@ Lap Dance compares racing lines and telemetry on Windows and Android. Open a sin
 
 **[Windows releases](https://github.com/artyom0241/Lap-Dance/releases/latest) · [Android releases](https://github.com/artyom0241/Lap-Dance/releases?q=android-v) · [Build from source](#build-from-source)**
 
-![Lap Dance comparing Driver 1 and Driver 2 at Navarra, with a track map and synchronized telemetry charts](docs/images/lap-dance-windows.png)
+![Lap Dance on Windows comparing Driver 1 and Driver 2 at Navarra, with the full circuit map and telemetry focused on a braking section](docs/images/lap-dance-windows.png)
 
 ## Supported inputs
 
